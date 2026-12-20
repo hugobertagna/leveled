@@ -56,6 +56,8 @@ let local = { chrono: { run: false, at: 0, acc: 0 } };
 try { Object.assign(local, JSON.parse(localStorage.getItem(LKEY) || '{}')); } catch (e) {}
 // Habillage : « v1 » (ciel) ou « v2 » (Système, avec les rangs). ?skin=v2 dans l'adresse le change aussi.
 { const q = new URLSearchParams(location.search).get('skin'); if (q === 'v1' || q === 'v2' || q === 'v3') { local.skin = q; try { localStorage.setItem(LKEY, JSON.stringify(local)); } catch (e) {} } }
+// Sans choix enregistré sur l'appareil, l'apparence est HUD.
+if (!['v1', 'v2', 'v3'].includes(local.skin)) local.skin = 'v3';
 const V2 = () => local.skin === 'v2' || local.skin === 'v3', HUD = () => local.skin === 'v3';
 function applySkin() {
   const r = document.documentElement;
