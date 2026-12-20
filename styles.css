@@ -659,3 +659,42 @@ button{-webkit-tap-highlight-color:transparent}
 [data-skin][data-hud] .toast{border:0;border-radius:16px;box-shadow:0 12px 30px rgba(0,0,0,.6),0 0 0 1px rgba(56,189,248,.2)}
 [data-skin][data-hud] #rest button{border-radius:10px;border:0}
 [data-skin][data-hud] .pop-ico{border-radius:10px;border:0}
+
+/* HUD intégré au fond : plus de cartes ni de cases, le contenu est posé sur le fond et séparé par des filets. */
+:root[data-skin][data-hud]{--r:10px}
+[data-skin][data-hud] .stack{gap:0}
+[data-skin][data-hud] .card,[data-skin][data-hud] .card.rank{border:0;border-radius:0;background:none;box-shadow:none;padding:22px 4px;border-top:1px solid rgba(120,170,255,.1)}
+[data-skin][data-hud] .stack>.card:first-child{border-top:0;padding-top:6px}
+[data-skin][data-hud] .pop-win{border-radius:12px;background:#0A111E;box-shadow:0 20px 50px rgba(0,0,0,.7),0 0 0 1px rgba(56,189,248,.2)}
+[data-skin][data-hud] .card-head .label::before{display:none}
+[data-skin][data-hud] .tile{border-radius:0;background:none;box-shadow:none}
+[data-skin][data-hud] .btn{border-radius:10px}
+[data-skin][data-hud] .btn.primary{box-shadow:none}
+[data-skin][data-hud] .btn.ghost,[data-skin][data-hud] .btn.done{background:rgba(120,170,255,.07);box-shadow:none}
+[data-skin][data-hud] .mini{border-radius:8px}
+[data-skin][data-hud] .mini.primary{box-shadow:none}
+[data-skin][data-hud] .acct{border-radius:10px;background:none;box-shadow:none}
+[data-skin][data-hud] .pill{border-radius:6px}
+[data-skin][data-hud] .seg{border-radius:8px;background:rgba(120,170,255,.06)}
+[data-skin][data-hud] .seg button{border-radius:6px}
+[data-skin][data-hud] .seg button.on{box-shadow:none}
+[data-skin][data-hud] .setrow,[data-skin][data-hud] .chrono,[data-skin][data-hud] .libitem,[data-skin][data-hud] .qrow,[data-skin][data-hud] .planrow,[data-skin][data-hud] .ladder div{border-radius:0;background:none;box-shadow:none;border-bottom:1px solid rgba(120,170,255,.07)}
+[data-skin][data-hud] .qrow,[data-skin][data-hud] .planrow{padding:12px 2px;margin-bottom:0}
+[data-skin][data-hud] .plan{gap:0}
+[data-skin][data-hud] .qrow:last-of-type,[data-skin][data-hud] .planrow:last-child{border-bottom:0}
+[data-skin][data-hud] .note,[data-skin][data-hud] .src{border-radius:10px;background:rgba(120,170,255,.05);box-shadow:none}
+[data-skin][data-hud] .setrow.active{background:none}
+[data-skin][data-hud] .planrow.sel{box-shadow:inset 2px 0 0 #38BDF8;padding-left:12px;background:linear-gradient(90deg,rgba(56,189,248,.1),transparent 70%)}
+[data-skin][data-hud] .src.on,[data-skin][data-hud] .ladder .on{background:rgba(56,189,248,.1);box-shadow:inset 0 0 0 1px rgba(56,189,248,.45)}
+[data-skin][data-hud] .field input,[data-skin][data-hud] .field select,[data-skin][data-hud] .code,[data-skin][data-hud] .mini-field input{border-radius:10px;background:rgba(120,170,255,.06);box-shadow:none}
+[data-skin][data-hud] .sn,[data-skin][data-hud] .day .dot,[data-skin][data-hud] .cal .dot{border-radius:8px}
+[data-skin][data-hud] .day,[data-skin][data-hud] .tile .ico{border-radius:8px}
+[data-skin][data-hud] .qbox{border-radius:5px}
+[data-skin][data-hud] .avatar,[data-skin][data-hud] .avatar img{border-radius:10px}
+[data-skin][data-hud] .rank-badge{border-radius:6px}
+[data-skin][data-hud] .gauge{height:4px;border-radius:2px}
+[data-skin][data-hud] .gauge i{border-radius:2px}
+[data-skin][data-hud] nav{margin:0;padding:18px 4px calc(6px + env(safe-area-inset-bottom));border-radius:0;background:linear-gradient(to top,#04070D 62%,rgba(4,7,13,0));box-shadow:none}
+[data-skin][data-hud] nav button{border-radius:0;padding:9px 0 7px}
+[data-skin][data-hud] nav button.on{background:none}
+[data-skin][data-hud] .toast{border-radius:10px}
