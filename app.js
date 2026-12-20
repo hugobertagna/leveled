@@ -390,7 +390,7 @@ function vAccueil() {
       ${pct != null ? `<div class="progress" aria-hidden="true"><i style="width:${(pct * 100).toFixed(0)}%"></i></div>` : ''}
       <div class="row between small muted" style="margin-top:8px"><span>${s.length > 1 ? `${delta(last.v - first.v).t} kg depuis le ${dShort(fromIso(first.d))}` : ''}</span>${goal != null ? `<span>Objectif ${kg(goal)} kg</span>` : '<button class="link" data-go="compte">Définir un objectif</button>'}</div>`;
   }
-  const prenom = db.profile.prenom ? ' ' + esc(db.profile.prenom) : '', H = health(), stp = H?.steps ? H.steps[H.steps.length - 1].v : null, hasProg = Object.keys(db.profile.program || {}).some(x => workout(x));
+  const prenom = db.profile.prenom ? ' ' + esc(db.profile.prenom) : '', H = source().id === 'google' ? health() : null, stp = H?.steps ? H.steps[H.steps.length - 1].v : null, hasProg = Object.keys(db.profile.program || {}).some(x => workout(x));
   return header('Bonjour' + prenom, cap(dLong(T))) + `<div class="stack">${statut}
     <section class="card">
       <div class="card-head"><span class="label">Poids</span>${last ? '<button class="link" data-go="poids">Détail</button>' : ''}</div>
@@ -493,40 +493,60 @@ function vPoids() {
   </div>`;
 }
 
-function vSante() {
-  const H = health(), none = '<p class="note">Aucune donnée reçue de Google Health pour l\'instant.</p>';
-  if (!H) return header('Santé', 'Pas, sommeil et cœur depuis Google Health') + `<div class="stack"><section class="card">
-      <div class="card-head"><span class="label">Google Health</span></div>
-      ${h2('Aucune donnée de santé')}
-      <p class="small muted" style="margin:4px 0 14px">Relie ton compte Google Health pour voir ici les pas, le cœur et le sommeil de ta montre.</p>
-      <button class="btn primary" data-act="connect">Connecter Google Health</button>
-      ${connectMsg ? '<p class="note err" style="margin-top:10px">La liaison n\'a pas pu démarrer : elle n\'est pas encore configurée côté Google.</p>' : ''}
-    </section></div>`;
-  const stp = H.steps ? H.steps[H.steps.length - 1].v : null, avg = H.steps ? H.steps.reduce((a, p) => a + p.v, 0) / H.steps.length : 0;
-  const hr = H.hr, hrMax = hr && hr.hourly.length ? Math.max(...hr.hourly.map(p => p.v)) : 0;
-  const top = `<div class="row between" style="margin-bottom:10px"><span class="label">Google Health</span><span class="pill good">Relié</span></div>
-      <p class="small muted" style="margin-bottom:12px">Dernière synchronisation ${iso(new Date(db.health.synced_at)) === iso(new Date()) ? 'à ' + hhmm(db.health.synced_at) : 'le ' + dShort(new Date(db.health.synced_at))}.</p>
+// Sources de santé. show : ce que la rubrique affiche pour cette source. etat : 'pret' (branchée), 'a-faire' (branchable), 'non' (impossible depuis un site web).
+const SOURCES = [
+  { id: 'google', nom: 'Google Health', sub: 'Fitbit, Pixel Watch', show: ['pas', 'coeur', 'sommeil'], caps: ['Pas', 'Fréquence cardiaque', 'Cœur au repos', 'Sommeil et phases'], etat: 'pret' },
+  { id: 'withings', nom: 'Withings', sub: 'ScanWatch, Sleep, balances', show: ['pas', 'coeur', 'sommeil'], caps: ['Pas', 'Fréquence cardiaque', 'Sommeil et phases', 'Poids'], etat: 'a-faire', note: "Accès gratuit et ouvert à tous : c'est la plus simple à ajouter. Elle pourrait aussi remplir tes pesées." },
+  { id: 'oura', nom: 'Oura', sub: 'Bague Oura', show: ['pas', 'coeur', 'sommeil'], caps: ['Pas', 'Fréquence cardiaque', 'Sommeil et phases'], etat: 'a-faire', note: 'Demande un abonnement Oura actif.' },
+  { id: 'garmin', nom: 'Garmin', sub: 'Montres Garmin', show: ['pas', 'coeur', 'sommeil'], caps: ['Pas', 'Fréquence cardiaque', 'Sommeil et phases'], etat: 'a-faire', note: "Garmin doit d'abord accepter une demande d'accès développeur." },
+  { id: 'polar', nom: 'Polar', sub: 'Montres Polar', show: ['pas', 'coeur', 'sommeil'], caps: ['Pas', 'Fréquence cardiaque', 'Sommeil'], etat: 'a-faire', note: "Conditions d'accès à confirmer." },
+  { id: 'whoop', nom: 'WHOOP', sub: 'Bracelet WHOOP', show: ['coeur', 'sommeil'], caps: ['Fréquence cardiaque', 'Sommeil et phases'], etat: 'a-faire', note: "Ne compte pas les pas. Conditions d'accès à confirmer." },
+  { id: 'apple', nom: 'Apple Santé', sub: 'iPhone, Apple Watch', show: ['pas', 'coeur', 'sommeil'], caps: ['Pas', 'Fréquence cardiaque', 'Durée de sommeil'], etat: 'a-faire', note: "Apple Santé n'est pas lisible depuis un site web. Il faudra un raccourci iOS qui envoie tes chiffres à Loveld, ou une application iPhone native." },
+  { id: 'samsung', nom: 'Samsung Health', sub: 'Galaxy Watch', show: [], caps: [], etat: 'non', note: "Samsung ne donne aucun accès à ces données depuis un site web." }
+];
+const source = () => SOURCES.find(x => x.id === db.profile.health_source) || SOURCES[0];
+function sourceCard(S, H) {
+  const linked = S.id === 'google' && H;
+  let body;
+  if (linked) body = `<p class="small muted" style="margin-bottom:12px">Dernière synchronisation ${iso(new Date(db.health.synced_at)) === iso(new Date()) ? 'à ' + hhmm(db.health.synced_at) : 'le ' + dShort(new Date(db.health.synced_at))}.</p>
       <button class="btn ghost" data-act="gh-sync" ${syncing ? 'disabled' : ''}>${syncing ? 'Synchronisation…' : 'Actualiser'}</button>
       ${H.errors.length ? `<p class="note err" style="margin-top:10px">Certaines données n'ont pas pu être lues : ${H.errors.map(e => esc(e.split(' : ')[0])).join(', ')}.</p>` : ''}
       <button class="rm" style="margin-top:10px" data-act="gh-off">Délier Google Health</button>`;
-  return header('Santé', 'Pas, sommeil et cœur depuis Google Health') + `<div class="stack">
-    <section class="card">${top}</section>
-    <section class="card">
+  else if (S.id === 'google') body = `<button class="btn primary" data-act="connect">Connecter Google Health</button>
+      ${connectMsg ? '<p class="note err" style="margin-top:10px">La liaison n\'a pas pu démarrer : elle n\'est pas encore configurée côté Google.</p>' : ''}`;
+  else body = `<p class="note${S.etat === 'non' ? ' err' : ''}">${S.etat === 'non' ? 'Connexion impossible.' : 'Pas encore branchée dans Loveld.'} ${S.note}</p>`;
+  return `<section class="card">
+      <div class="card-head"><span class="label">Source</span>${linked ? '<span class="pill good">Relié</span>' : ''}</div>
+      <label class="field" style="margin-bottom:12px">D'où viennent tes données<select id="health-src">${SOURCES.map(x => `<option value="${x.id}"${x.id === S.id ? ' selected' : ''}>${x.nom} · ${x.sub}</option>`).join('')}</select></label>
+      ${S.caps.length ? `<div class="chips">${S.caps.map(c => `<span class="pill flat">${c}</span>`).join('')}</div>` : ''}
+      ${body}
+    </section>`;
+}
+
+function vSante() {
+  const S = source(), H = S.id === 'google' ? health() : null, none = `<p class="note">Aucune donnée reçue de ${S.nom} pour l'instant.</p>`, on = k => S.show.includes(k);
+  const head = header('Santé', `Tes données depuis ${S.nom}`);
+  if (!H) return head + `<div class="stack">${sourceCard(S, null)}</div>`;
+  const stp = H.steps ? H.steps[H.steps.length - 1].v : null, avg = H.steps ? H.steps.reduce((a, p) => a + p.v, 0) / H.steps.length : 0;
+  const hr = H.hr, hrMax = hr && hr.hourly.length ? Math.max(...hr.hourly.map(p => p.v)) : 0;
+  return head + `<div class="stack">
+    ${sourceCard(S, H)}
+    ${!on('pas') ? '' : `<section class="card">
       <div class="card-head"><span class="label">Pas</span><span class="small muted">objectif 10 000</span></div>
       ${H.steps ? `<div class="row" style="gap:14px;margin-bottom:10px">${ring(stp / 10000, 64, 8)}<div><div class="big" style="font-size:36px">${int(stp)}</div><span class="small muted">aujourd'hui, ${int(avg)} en moyenne sur 7 jours</span></div></div>
       ${stepsChart(H.steps)}` : none}
-    </section>
-    <section class="card">
+    </section>`}
+    ${!on('coeur') ? '' : `<section class="card">
       <div class="card-head"><span class="label">Fréquence cardiaque</span><span class="small muted">24 dernières heures</span></div>
       ${hr ? `<div class="row between" style="margin-bottom:8px"><div class="big" style="font-size:36px;color:var(--ember)">${hr.now ?? '–'}<small>bpm</small></div>${hr.rest != null ? `<span class="pill flat">Repos ${hr.rest} bpm</span>` : ''}</div>
       ${hr.hourly.length > 1 ? lineChart(hr.hourly.map(p => p.v), hr.hourly.map(p => p.h + ' h'), { min: 40, max: hrMax > 140 ? 190 : 140, step: 50, h: 150, color: 'var(--ember)', fill: 'var(--ember)', id: 'b', alt: 'Fréquence cardiaque moyenne par heure' }) : ''}` : none}
-    </section>
-    <section class="card">
+    </section>`}
+    ${!on('sommeil') ? '' : `<section class="card">
       <div class="card-head"><span class="label">Sommeil</span><span class="small muted">nuit dernière</span></div>
       ${H.sleep ? `<div class="big" style="font-size:36px;margin-bottom:10px">${hm(H.sleep.asleep)}</div>
       ${H.sleep.segs.length ? `${sleepChart(H.sleep)}
       <div class="stages">${['E', 'R', 'L', 'P'].map(k => `<span><em><i style="background:${STAGE[k][1]}"></i>${STAGE[k][0]}</em><b>${H.sleep.tot[k] >= 60 ? hm(H.sleep.tot[k]) : Math.round(H.sleep.tot[k]) + ' min'}</b></span>`).join('')}</div>` : `<p class="small muted">De ${H.sleep.from} à ${H.sleep.to}. Le détail des phases n'est pas disponible pour cette nuit.</p>`}` : none}
-    </section>
+    </section>`}
   </div>`;
 }
 
@@ -777,7 +797,10 @@ document.addEventListener('submit', async e => {
   }
 });
 
-document.addEventListener('change', e => { if (e.target.id === 'prog-ex') { progEx = e.target.value; render(true); } });
+document.addEventListener('change', e => {
+  if (e.target.id === 'prog-ex') { progEx = e.target.value; render(true); }
+  if (e.target.id === 'health-src') { connectMsg = false; saveProfile({ health_source: e.target.value }); render(true); }
+});
 // Bibliothèque d'exercices (free-exercise-db, domaine public) : chargée à la première recherche.
 const norm = t => t.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
 document.addEventListener('input', async e => {
