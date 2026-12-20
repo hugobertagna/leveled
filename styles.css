@@ -453,3 +453,9 @@ button{-webkit-tap-highlight-color:transparent}
 [data-skin="system"] .chips{justify-content:center}
 .src .wordmark{height:auto;font-size:13px;letter-spacing:.08em;color:inherit}
 .src[data-v="garmin"] svg,.src[data-v="samsung"] svg{width:56px;height:56px;margin:-14px 0}
+
+/* Sources : trois tuiles, avec l'icône de chaque application */
+.srcs{grid-template-columns:repeat(3,1fr);gap:10px}
+.src{min-height:104px;font-size:12px;gap:10px}
+.src img{width:52px;height:52px;border-radius:12px;display:block;box-shadow:0 4px 12px rgba(0,0,0,.3)}
+.src:not(.on) img{opacity:.75}
