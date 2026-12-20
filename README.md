@@ -17,4 +17,6 @@ Puis ouvrir http://localhost:4173.
 
 ## Mise en ligne
 
-Vercel : importer ce dépôt, preset « Other », aucun réglage de build.
+GitHub Pages, depuis la branche `main` : https://hugobertagna.github.io/hugtrack/
+
+Dans Supabase (Authentication, URL Configuration), l'adresse du site doit être cette URL pour que le lien de confirmation par e-mail ramène sur l'application.
