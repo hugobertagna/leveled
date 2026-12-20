@@ -459,3 +459,4 @@ button{-webkit-tap-highlight-color:transparent}
 .src{min-height:104px;font-size:12px;gap:10px}
 .src img{width:52px;height:52px;border-radius:12px;display:block;box-shadow:0 4px 12px rgba(0,0,0,.3)}
 .src:not(.on) img{opacity:.75}
+.sky .logo{width:96px;height:96px;border-radius:22px}
