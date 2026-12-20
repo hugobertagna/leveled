@@ -498,8 +498,7 @@ const brandLogo = x => `<img src="icons/src-${x.id}.png" alt="" width="52" heigh
 // Sources de santé. show : ce que la rubrique affiche pour cette source. etat : 'pret' (branchée), 'a-faire' (branchable), 'non' (impossible depuis un site web).
 const SOURCES = [
   { id: 'google', nom: 'Google Health', sub: 'Fitbit, Pixel Watch', show: ['pas', 'coeur', 'sommeil'], caps: ['Pas', 'Fréquence cardiaque', 'Cœur au repos', 'Sommeil et phases'], etat: 'pret' },
-  { id: 'apple', nom: 'Apple Santé', sub: 'iPhone, Apple Watch', show: ['pas', 'coeur', 'sommeil'], caps: ['Pas', 'Fréquence cardiaque', 'Durée de sommeil'], etat: 'a-faire', note: "Apple Santé n'est pas lisible depuis un site web. Il faudra un raccourci iOS qui envoie tes chiffres à Leveled, ou une application iPhone native." },
-  { id: 'samsung', nom: 'Samsung Health', sub: 'Galaxy Watch', show: [], caps: [], etat: 'non', note: "Samsung ne donne aucun accès à ces données depuis un site web." }
+  { id: 'apple', nom: 'Apple Santé', sub: 'iPhone, Apple Watch', show: ['pas', 'coeur', 'sommeil'], caps: ['Pas', 'Fréquence cardiaque', 'Durée de sommeil'], etat: 'a-faire', note: "Apple Santé n'est pas lisible depuis un site web. Il faudra un raccourci iOS qui envoie tes chiffres à Leveled, ou une application iPhone native." }
 ];
 const source = () => SOURCES.find(x => x.id === db.profile.health_source) || SOURCES[0];
 function sourceCard(S, H) {

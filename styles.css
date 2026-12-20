@@ -563,3 +563,4 @@ button{-webkit-tap-highlight-color:transparent}
 [data-skin][data-hud] .pop-title{letter-spacing:.3em;text-shadow:none}
 [data-skin][data-hud] .pop-msg{text-shadow:none}
 [data-skin][data-hud] .pop-msg b{font-style:normal;color:var(--sky-deep);text-shadow:none}
+.srcs{grid-template-columns:repeat(2,1fr)}
