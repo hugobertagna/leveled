@@ -613,3 +613,49 @@ button{-webkit-tap-highlight-color:transparent}
 .sp-row{display:flex;justify-content:space-between;width:100%;max-width:300px;font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:#64748B;margin-bottom:8px}.sp-row b{color:#BFE7FF;font-variant-numeric:tabular-nums}
 .sp-bar{width:100%;max-width:300px;height:8px;border:1px solid #1D6FE8;border-radius:4px;padding:1px;background:#05080F;box-shadow:0 0 12px rgba(29,111,232,.35)}
 .sp-bar i{display:block;height:100%;width:0;border-radius:2px;background:linear-gradient(90deg,#1D6FE8,#BFE7FF)}
+
+/* Champ date : sur iPhone il gardait sa largeur propre et sortait de la carte. */
+.entry>*{min-width:0}
+.field input[type=date]{-webkit-appearance:none;appearance:none;display:block;min-width:0;max-width:100%;min-height:46px;text-align:left}
+.field input[type=date]::-webkit-date-and-time-value{text-align:left}
+
+/* HUD adouci : mêmes teintes sombres, coins arrondis et ombres à la place des cadres. */
+:root[data-skin][data-hud]{--r:20px}
+[data-skin][data-hud] .sky .brand{display:none}
+[data-skin][data-hud] .card,[data-skin][data-hud] .pop-win{border:0;border-radius:20px;background:linear-gradient(180deg,#0E1728,#0A111E);box-shadow:0 14px 34px rgba(0,0,0,.55),0 2px 8px rgba(0,0,0,.4),inset 0 1px 0 rgba(120,170,255,.09)}
+[data-skin][data-hud] .card::before,[data-skin][data-hud] .card::after,[data-skin][data-hud] .pop-win::before,[data-skin][data-hud] .pop-win::after{display:none}
+[data-skin][data-hud] .card.rank,[data-skin][data-hud] .pop-win{box-shadow:0 14px 34px rgba(0,0,0,.55),0 0 0 1px rgba(56,189,248,.16),0 0 30px rgba(29,111,232,.2),inset 0 1px 0 rgba(120,170,255,.12)}
+[data-skin][data-hud] .card-head .label::before{border-radius:50%}
+[data-skin][data-hud] .tile{border:0;border-radius:16px;background:#0C1422;box-shadow:0 8px 20px rgba(0,0,0,.45),inset 0 1px 0 rgba(120,170,255,.07)}
+[data-skin][data-hud] .btn{border-radius:14px;border:0}
+[data-skin][data-hud] .btn.primary{box-shadow:0 8px 22px rgba(21,93,252,.35)}
+[data-skin][data-hud] .btn.ghost,[data-skin][data-hud] .btn.done{background:#121C30;box-shadow:inset 0 1px 0 rgba(120,170,255,.09)}
+[data-skin][data-hud] .mini{border-radius:10px;border:0}
+[data-skin][data-hud] .mini.primary{box-shadow:0 4px 12px rgba(21,93,252,.35)}
+[data-skin][data-hud] .acct{border-radius:50%;border:0;background:#121C30;box-shadow:0 6px 16px rgba(0,0,0,.5),inset 0 1px 0 rgba(120,170,255,.1)}
+[data-skin][data-hud] .pill{border-radius:99px}
+[data-skin][data-hud] .seg{border-radius:12px;border:0;background:#060A12}
+[data-skin][data-hud] .seg button{border-radius:9px}
+[data-skin][data-hud] .seg button.on{background:#123A86;box-shadow:0 2px 10px rgba(21,93,252,.4)}
+[data-skin][data-hud] .setrow,[data-skin][data-hud] .chrono,[data-skin][data-hud] .libitem,[data-skin][data-hud] .note,[data-skin][data-hud] .qrow,[data-skin][data-hud] .planrow,[data-skin][data-hud] .src,[data-skin][data-hud] .ladder div{border-radius:14px;border:0;background:#070C16;box-shadow:inset 0 1px 0 rgba(120,170,255,.05)}
+[data-skin][data-hud] .setrow.active{background:#0D1C38}
+[data-skin][data-hud] .planrow.sel{box-shadow:inset 3px 0 0 #38BDF8,0 0 0 1px rgba(56,189,248,.35)}
+[data-skin][data-hud] .src.on,[data-skin][data-hud] .ladder .on{background:#0D1C38;box-shadow:0 0 0 1px rgba(56,189,248,.5)}
+[data-skin][data-hud] .note.err{background:rgba(248,84,74,.1)}
+[data-skin][data-hud] .field input,[data-skin][data-hud] .field select,[data-skin][data-hud] .code,[data-skin][data-hud] .mini-field input{border-radius:12px;border:0;background:#060A12;box-shadow:inset 0 1px 3px rgba(0,0,0,.6)}
+[data-skin][data-hud] .field input:focus,[data-skin][data-hud] .field select:focus,[data-skin][data-hud] .mini-field input:focus{box-shadow:0 0 0 2px rgba(56,189,248,.45)}
+[data-skin][data-hud] .sn,[data-skin][data-hud] .day .dot,[data-skin][data-hud] .cal .dot{border-radius:50%}
+[data-skin][data-hud] .day,[data-skin][data-hud] .tile .ico{border-radius:12px}
+[data-skin][data-hud] .qbox{border-radius:6px;border-width:2px}
+[data-skin][data-hud] .avatar,[data-skin][data-hud] .avatar img{border-radius:50%}
+[data-skin][data-hud] .rank-badge{border-radius:12px}
+[data-skin][data-hud] .gauge{height:6px;border-radius:99px;overflow:hidden}
+[data-skin][data-hud] .gauge i{border-radius:99px}
+[data-skin][data-hud] .gauge i::after{display:none}
+[data-skin][data-hud] nav{margin:0 12px calc(10px + env(safe-area-inset-bottom));padding:4px;border:0;border-radius:22px;background:rgba(10,16,28,.94);box-shadow:0 12px 30px rgba(0,0,0,.6),inset 0 1px 0 rgba(120,170,255,.09)}
+[data-skin][data-hud] nav button{border-radius:18px;padding:9px 0 7px}
+[data-skin][data-hud] nav button.on{background:rgba(21,93,252,.2)}
+[data-skin][data-hud] nav button.on::after{display:none}
+[data-skin][data-hud] .toast{border:0;border-radius:16px;box-shadow:0 12px 30px rgba(0,0,0,.6),0 0 0 1px rgba(56,189,248,.2)}
+[data-skin][data-hud] #rest button{border-radius:10px;border:0}
+[data-skin][data-hud] .pop-ico{border-radius:10px;border:0}
