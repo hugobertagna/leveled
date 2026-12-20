@@ -1,4 +1,4 @@
-// Liaison Loveld <-> Google Health API.
+// Liaison Leveled <-> Google Health API.
 // Routes : POST /start, GET /callback, POST /sync, POST /disconnect, POST /widget-token, GET /widget.
 // Secrets attendus : GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET (et APP_URL si le site change d'adresse).
 import { createClient } from "npm:@supabase/supabase-js@2";
@@ -7,7 +7,7 @@ const SB_URL = Deno.env.get("SUPABASE_URL")!;
 const SERVICE = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
 const CID = Deno.env.get("GOOGLE_CLIENT_ID") ?? "";
 const CSECRET = Deno.env.get("GOOGLE_CLIENT_SECRET") ?? "";
-const APP_URL = Deno.env.get("APP_URL") ?? "https://hugobertagna.github.io/loveld/";
+const APP_URL = Deno.env.get("APP_URL") ?? "https://hugobertagna.github.io/leveled/";
 const REDIRECT = `${SB_URL}/functions/v1/google-health/callback`;
 const SCOPES = [
   "https://www.googleapis.com/auth/googlehealth.activity_and_fitness.readonly",

@@ -1,4 +1,4 @@
-/* Loveld : suivi de poids et de musculation. Données dans Supabase, une ligne par compte. */
+/* Leveled : suivi de poids et de musculation. Données dans Supabase, une ligne par compte. */
 const sb = supabase.createClient(HUGTRACK_CONFIG.url, HUGTRACK_CONFIG.key);
 
 /* ---------- Outils ---------- */
@@ -370,7 +370,7 @@ function weekStrip(selectable) {
     const cls = `day${isT ? ' today' : ''}${selectable && selDay === i ? ' sel' : ''}`;
     return selectable ? `<button class="${cls}" data-act="sel" data-i="${i}" aria-label="${WDN[i]}">${inner}</button>` : `<div class="${cls}">${inner}</div>`; }).join('')}</div>`;
 }
-const header = (title, sub, noAcct) => `<header class="sky"><div class="brand">Loveld</div>${noAcct ? '' : `<button class="acct" data-go="compte" aria-label="Mon compte">${ICON.user}</button>`}<h1>${title}</h1><p class="sub">${sub}</p></header>`;
+const header = (title, sub, noAcct) => `<header class="sky"><div class="brand">Leveled</div>${noAcct ? '' : `<button class="acct" data-go="compte" aria-label="Mon compte">${ICON.user}</button>`}<h1>${title}</h1><p class="sub">${sub}</p></header>`;
 const h2 = t => `<h2 style="font-family:var(--font-display);font-size:22px;line-height:1.2">${t}</h2>`;
 
 /* ---------- Vues ---------- */
@@ -497,7 +497,7 @@ const brandLogo = x => `<img src="icons/src-${x.id}.png" alt="" width="52" heigh
 // Sources de santé. show : ce que la rubrique affiche pour cette source. etat : 'pret' (branchée), 'a-faire' (branchable), 'non' (impossible depuis un site web).
 const SOURCES = [
   { id: 'google', nom: 'Google Health', sub: 'Fitbit, Pixel Watch', show: ['pas', 'coeur', 'sommeil'], caps: ['Pas', 'Fréquence cardiaque', 'Cœur au repos', 'Sommeil et phases'], etat: 'pret' },
-  { id: 'apple', nom: 'Apple Santé', sub: 'iPhone, Apple Watch', show: ['pas', 'coeur', 'sommeil'], caps: ['Pas', 'Fréquence cardiaque', 'Durée de sommeil'], etat: 'a-faire', note: "Apple Santé n'est pas lisible depuis un site web. Il faudra un raccourci iOS qui envoie tes chiffres à Loveld, ou une application iPhone native." },
+  { id: 'apple', nom: 'Apple Santé', sub: 'iPhone, Apple Watch', show: ['pas', 'coeur', 'sommeil'], caps: ['Pas', 'Fréquence cardiaque', 'Durée de sommeil'], etat: 'a-faire', note: "Apple Santé n'est pas lisible depuis un site web. Il faudra un raccourci iOS qui envoie tes chiffres à Leveled, ou une application iPhone native." },
   { id: 'samsung', nom: 'Samsung Health', sub: 'Galaxy Watch', show: [], caps: [], etat: 'non', note: "Samsung ne donne aucun accès à ces données depuis un site web." }
 ];
 const source = () => SOURCES.find(x => x.id === db.profile.health_source) || SOURCES[0];
@@ -510,7 +510,7 @@ function sourceCard(S, H) {
       <button class="rm" style="margin-top:10px" data-act="gh-off">Délier Google Health</button>`;
   else if (S.id === 'google') body = `<button class="btn primary" data-act="connect">Connecter Google Health</button>
       ${connectMsg ? '<p class="note err" style="margin-top:10px">La liaison n\'a pas pu démarrer : elle n\'est pas encore configurée côté Google.</p>' : ''}`;
-  else body = `<p class="note${S.etat === 'non' ? ' err' : ''}">${S.etat === 'non' ? 'Connexion impossible.' : 'Pas encore branchée dans Loveld.'} ${S.note}</p>`;
+  else body = `<p class="note${S.etat === 'non' ? ' err' : ''}">${S.etat === 'non' ? 'Connexion impossible.' : 'Pas encore branchée dans Leveled.'} ${S.note}</p>`;
   return `<section class="card">
       <div class="card-head"><span class="label">Source</span>${linked ? '<span class="pill good">Relié</span>' : ''}</div>
       <div class="srcs" role="group" aria-label="Source des données">${SOURCES.map(x => `<button type="button" class="src${x.id === S.id ? ' on' : ''}" data-act="src" data-v="${x.id}" aria-pressed="${x.id === S.id}">${brandLogo(x)}<span>${x.nom}</span></button>`).join('')}</div>
@@ -580,7 +580,7 @@ function vProgres() {
 }
 
 // Script du widget iPhone, à coller dans l'app Scriptable.
-const widgetScript = token => `// Loveld : BPM et pas sur l'écran d'accueil
+const widgetScript = token => `// Leveled : BPM et pas sur l'écran d'accueil
 const CLE = "${token}";
 const ADRESSE = "${HUGTRACK_CONFIG.url}/functions/v1/google-health/widget";
 
@@ -596,7 +596,7 @@ try {
 const w = new ListWidget();
 w.backgroundColor = Color.dynamic(new Color("#FFFFFF"), new Color("#132639"));
 w.setPadding(14, 14, 14, 14);
-const titre = w.addText("LOVELD");
+const titre = w.addText("LEVELED");
 titre.font = Font.semiboldSystemFont(11);
 titre.textColor = Color.dynamic(new Color("#1B79BD"), new Color("#82CBF7"));
 w.addSpacer();
@@ -622,7 +622,7 @@ if (data && data.connected) {
   w.addSpacer(6);
   ligne("figure.walk", data.steps == null ? "–" : data.steps.toLocaleString("fr-FR"), "pas", new Color("#1B79BD"));
 } else {
-  const m = w.addText(data && data.connected === false ? "Relie Google Health dans Loveld" : "Connexion impossible");
+  const m = w.addText(data && data.connected === false ? "Relie Google Health dans Leveled" : "Connexion impossible");
   m.font = Font.systemFont(12);
   m.textColor = Color.gray();
 }
@@ -672,7 +672,7 @@ function vCompte() {
 
 function vAuth() {
   const login = acctMode === 'login';
-  return header('Loveld', 'Progresse, séance après séance', true).replace('<h1>', '<img class="logo" src="icons/logo.png" alt="" width="72" height="72"><h1>') + `<div class="stack">
+  return header('Leveled', 'Progresse, séance après séance', true).replace('<h1>Leveled</h1>', '<h1 class="wm"><img class="wm-dark" src="icons/wordmark-dark.jpg" alt="Leveled" width="900" height="399"><img class="wm-light" src="icons/wordmark-light.png" alt="Leveled" width="900" height="380"></h1>') + `<div class="stack">
     <section class="card">
       <div class="seg" role="group" aria-label="Type d'accès" style="margin-bottom:12px">${[['login', 'Connexion'], ['signup', 'Créer un compte']].map(([v, l]) => `<button class="${acctMode === v ? 'on' : ''}" data-act="acct-mode" data-v="${v}">${l}</button>`).join('')}</div>
       <form class="form-col" id="form-auth">
@@ -706,7 +706,7 @@ function render(keepScroll) {
   tabs.hidden = !ready;
   if (booting || (user && !db && !loadErr)) view.innerHTML = '<div class="loading">Chargement…</div>';
   else if (!user) view.innerHTML = vAuth();
-  else if (loadErr) view.innerHTML = header('Loveld', 'Connexion au serveur impossible', true) + `<div class="stack"><section class="card"><p style="margin-bottom:14px">Tes données n'ont pas pu être chargées. Vérifie ta connexion internet.</p><button class="btn primary" data-act="reload">Réessayer</button></section><button class="btn ghost" data-act="signout">Me déconnecter</button></div>`;
+  else if (loadErr) view.innerHTML = header('Leveled', 'Connexion au serveur impossible', true) + `<div class="stack"><section class="card"><p style="margin-bottom:14px">Tes données n'ont pas pu être chargées. Vérifie ta connexion internet.</p><button class="btn primary" data-act="reload">Réessayer</button></section><button class="btn ghost" data-act="signout">Me déconnecter</button></div>`;
   else {
     const t = current === 'compte' ? ['compte', '', '', vCompte] : (TABS.find(x => x[0] === current) || TABS[0]);
     view.innerHTML = t[3]();
@@ -733,7 +733,7 @@ document.addEventListener('click', e => {
   if (act === 'widget-copy') { const ta = document.getElementById('widget-code'); navigator.clipboard.writeText(ta.value).then(() => toast('Code copié.'), () => { ta.focus(); ta.select(); toast('Sélectionne le code puis copie-le.'); }); return; }
   if (act === 'connect') return connectHealth();
   if (act === 'gh-sync') return syncHealth(true);
-  if (act === 'gh-off') { if (confirm('Délier Google Health ? Les données de santé affichées seront retirées de Loveld.')) disconnectHealth(); return; }
+  if (act === 'gh-off') { if (confirm('Délier Google Health ? Les données de santé affichées seront retirées de Leveled.')) disconnectHealth(); return; }
   if (!db) return;
   const k = iso(weekDate(selDay));
   if (act === 'sel') selDay = +a.dataset.i;

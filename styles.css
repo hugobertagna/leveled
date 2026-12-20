@@ -460,3 +460,13 @@ button{-webkit-tap-highlight-color:transparent}
 .src img{width:52px;height:52px;border-radius:12px;display:block;box-shadow:0 4px 12px rgba(0,0,0,.3)}
 .src:not(.on) img{opacity:.75}
 .sky .logo{width:96px;height:96px;border-radius:22px}
+
+/* Logo texte sur l'écran de connexion : version sur fond noir (fondue dans le fond sombre) ou version détourée (fond clair) */
+.sky h1.wm{max-width:100%;margin:0;padding:0;border:0;background:none;box-shadow:none}
+.wm img{display:block;width:100%;max-width:340px;height:auto;margin:0 auto}
+.wm-dark{display:none!important;mix-blend-mode:screen}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]) .wm-dark{display:block!important}:root:not([data-theme="light"]) .wm-light{display:none}}
+:root[data-theme="dark"] .wm-dark{display:block!important}
+:root[data-theme="dark"] .wm-light{display:none}
+[data-skin="system"] .sky h1.wm{max-width:100%;display:block}
+.sky:has(h1.wm) .brand{display:none}
