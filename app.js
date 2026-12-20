@@ -97,27 +97,36 @@ async function fetchAll(make) {
 async function load() {
   db = null; loadErr = false; render(false);
   const uid = user.id;
-  const [p, w, s, hc, lg, stt] = await Promise.all([
+  const [p, w, s, hc, lg, stt, qs, fr] = await Promise.all([
     sb.from('profiles').select('*').eq('user_id', uid).maybeSingle(),
     sb.from('weights').select('day,kg').eq('user_id', uid).order('day'),
     sb.from('workouts').select('day,done,duration_s,sets').eq('user_id', uid),
     sb.from('health_cache').select('data,synced_at').eq('user_id', uid).maybeSingle(),
     fetchAll(() => sb.from('set_logs').select('day,exercise,set_no,kg,reps').eq('user_id', uid).gte('day', iso(day(-120))).order('day').order('exercise').order('set_no')),
-    sb.from('exercise_stats').select('exercise,sets,last_day,max_kg,first_kg').eq('user_id', uid)
+    sb.from('exercise_stats').select('exercise,sets,last_day,max_kg,first_kg').eq('user_id', uid),
+    sb.from('quests').select('day,tasks').eq('user_id', uid),
+    sb.rpc('friends_list')
   ]);
   if (!user || user.id !== uid) return;
-  let profile = p.data, err = p.error || w.error || s.error || lg.error || stt.error;
+  let profile = p.data, err = p.error || w.error || s.error || lg.error || stt.error || qs.error;
   if (!err && !profile) {
     const ins = await sb.from('profiles').insert({ user_id: uid, prenom: user.user_metadata?.prenom || null, program: {} }).select().single();
     profile = ins.data; err = ins.error;
   }
   if (err) { console.error(err); loadErr = true; render(false); return; }
+  // Identifiant public : créé une fois, modifiable ensuite dans Mon compte.
+  for (let i = 0; i < 4 && !profile.username; i++) {
+    const u = ((profile.prenom || '').toLowerCase().normalize('NFD').replace(/[^a-z0-9]/g, '').slice(0, 12) || 'joueur') + Math.floor(1000 + Math.random() * 9000);
+    if (!(await sb.from('profiles').update({ username: u }).eq('user_id', uid)).error) profile.username = u;
+  }
   db = {
     profile,
     weights: Object.fromEntries(w.data.map(r => [r.day, +r.kg])),
     workouts: Object.fromEntries(s.data.map(r => [r.day, { done: r.done, duration_s: r.duration_s, sets: r.sets || {} }])),
     health: hc.data || null,
     logs: {},
+    quests: Object.fromEntries(qs.data.map(r => [r.day, Array.isArray(r.tasks) ? r.tasks : []])),
+    friends: fr.data || [],
     stats: Object.fromEntries(stt.data.map(r => [r.exercise, { sets: r.sets, last_day: r.last_day, max_kg: +r.max_kg || 0, first_kg: +r.first_kg || 0 }]))
   };
   for (const r of lg.data) ((db.logs[r.day] ??= {})[r.exercise] ??= []).push({ kg: +r.kg, reps: +r.reps });
@@ -129,7 +138,9 @@ async function load() {
   const td = iso(new Date());
   if (local.lastOpen !== td) {
     local.lastOpen = td; saveLocal();
-    if (db.weights[td] == null && !gh) pop({ html: "C'est <b>l'heure de la pesée</b>.<br>Tu n'as pas encore noté ton poids aujourd'hui.", actions: [['Me peser', 'poids', true], ['Plus tard', '']] });
+    const w0 = workout(wd(T)), needS = w0 && !db.workouts[td]?.done, needW = db.weights[td] == null;
+    if ((needS || needW) && !gh) pop({ title: 'Rappel du jour', html: [needS ? `Séance du jour : <b>${esc(w0.nom)}</b>, ${w0.ex.length} exercice${w0.ex.length > 1 ? 's' : ''}.` : '', needW ? "C'est <b>l'heure de la pesée</b>." : ''].filter(Boolean).join('<br>'),
+      actions: [...(needS ? [['Voir ma séance', 'seances', true]] : []), ...(needW ? [['Me peser', 'poids', !needS]] : []), ['Plus tard', '']] });
   }
   if (db.health && Date.now() - Date.parse(db.health.synced_at) > 10 * 60 * 1000) syncHealth(false);
 }
@@ -284,13 +295,182 @@ function rankInfo() {
     ['Séries validées', sets, XP.serie, int(sets)],
     ['Pesées', s.length, XP.pesee, int(s.length)],
     ['Kilos gagnés sur tes charges', charge, XP.charge, fmtKg(charge) + ' kg'],
-    ['Kilos vers ton objectif de poids', kilos, XP.poids, fmtKg(Math.round(kilos * 10) / 10) + ' kg']
-  ].map(([nom, n, u, txt]) => ({ nom, u, txt, pts: Math.round(n * u) }));
+    ['Kilos vers ton objectif de poids', kilos, XP.poids, fmtKg(Math.round(kilos * 10) / 10) + ' kg'],
+    ['Quêtes du jour', questXp(), 1, '', `${questCount()} objectif${questCount() > 1 ? 's' : ''} accompli${questCount() > 1 ? 's' : ''}`]
+  ].map(([nom, n, u, txt, d]) => ({ nom, u, txt, d, pts: Math.round(n * u) }));
   const total = parts.reduce((a, p) => a + p.pts, 0);
   let i = 0; while (i < RANKS.length - 1 && total >= RANKS[i + 1][1]) i++;
   const cur = RANKS[i], nxt = RANKS[i + 1] || null;
   return { parts, total, i, rank: cur[0], next: nxt && nxt[0], left: nxt ? nxt[1] - total : 0, pct: nxt ? Math.round((total - cur[1]) / (nxt[1] - cur[1]) * 100) : 100, from: cur[1], to: nxt ? nxt[1] : null };
 }
+/* ---------- Quêtes du jour ---------- */
+const QSTAT = { f: 'Force', e: 'Endurance', a: 'Agilité', v: 'Volonté' };
+// [texte, stat, valeurs possibles, XP par unité]
+const QDEF = [
+  ['{n} pompes', 'f', [10, 15, 20, 25, 30, 40, 50, 60], 1], ['{n} pompes diamant', 'f', [8, 12, 15, 20], 1.6], ['{n} pompes pieds surélevés', 'f', [10, 15, 20, 25], 1.4],
+  ['{n} pompes larges', 'f', [10, 15, 20, 30], 1.1], ['{n} squats', 'f', [20, 30, 40, 50, 60, 80, 100], 0.6], ['{n} fentes par jambe', 'f', [10, 15, 20, 25], 1.4],
+  ['{n} dips sur une chaise', 'f', [10, 15, 20, 30], 1.2], ['{n} tractions', 'f', [3, 5, 8, 10, 12], 4], ['{n} crunchs', 'f', [20, 30, 40, 50], 0.6],
+  ['{n} relevés de jambes', 'f', [10, 15, 20, 30], 1], ['{n} relevés de bassin', 'f', [20, 30, 40], 0.7], ['{n} squats bulgares par jambe', 'f', [8, 10, 12, 15], 2],
+  ['{n} extensions mollets', 'f', [30, 40, 50, 60], 0.5], ['{n} pompes lentes (3 s à la descente)', 'f', [8, 10, 12, 15], 2.2],
+  ['{n} min de course', 'e', [5, 10, 15, 20, 25, 30], 2.5], ['{n} min de marche rapide', 'e', [15, 20, 30, 45, 60], 1], ['{n} min de vélo', 'e', [10, 15, 20, 30, 45], 1.5],
+  ['{n} min de corde à sauter', 'e', [2, 3, 5, 8, 10], 5], ['{n} jumping jacks', 'e', [30, 50, 80, 100, 150], 0.4], ['{n} étages montés à pied', 'e', [5, 8, 10, 15, 20], 3],
+  ['{n} pas dans la journée', 'e', [6000, 8000, 10000, 12000], 0.004], ['{n} min de natation', 'e', [10, 15, 20, 30], 2], ['{n} sprints de 30 secondes', 'e', [4, 6, 8, 10], 5],
+  ['{n} min de rameur', 'e', [5, 10, 15, 20], 2.5],
+  ['{n} burpees', 'a', [10, 15, 20, 25, 30], 2], ['{n} mountain climbers', 'a', [20, 30, 40, 60, 80], 0.6], ['{n} montées de genoux', 'a', [30, 50, 80, 100], 0.5],
+  ['{n} talons-fesses', 'a', [30, 50, 80, 100], 0.5], ['{n} squats sautés', 'a', [10, 15, 20, 30], 1.4], ['{n} sauts latéraux', 'a', [20, 30, 40, 50], 0.8],
+  ["{n} min d'étirements", 'a', [5, 10, 15, 20], 3], ['{n} min de mobilité des hanches et des épaules', 'a', [5, 10, 15], 3.5], ["{n} s d'équilibre sur chaque jambe", 'a', [30, 45, 60, 90], 0.4],
+  ['{n} fentes sautées', 'a', [10, 16, 20, 30], 1.5], ['{n} min de shadow boxing', 'a', [3, 5, 8, 10], 4],
+  ['{n} min de gainage', 'v', [1, 2, 3, 4, 5], 10], ['{n} s de gainage latéral par côté', 'v', [30, 45, 60, 90], 0.5], ['{n} s de chaise contre le mur', 'v', [30, 45, 60, 90, 120], 0.4],
+  ['{n} supermans', 'v', [15, 20, 30, 40], 1], ['{n} min de respiration calme', 'v', [5, 10, 15], 3], ["{n} litres d'eau dans la journée", 'v', [2, 2.5, 3], 12],
+  ['{n} s de gainage creux (hollow hold)', 'v', [20, 30, 45, 60], 0.7], ['Une douche froide', 'v', [1], 30], ["Aucun sucre ajouté aujourd'hui", 'v', [1], 40],
+  ['Au lit avant 23 h', 'v', [1], 30], ['Aucun écran 30 min avant de dormir', 'v', [1], 30], ['Prendre les escaliers toute la journée', 'v', [1], 25]
+];
+const QUESTS = QDEF.flatMap(([t, s, vals, u]) => vals.map(n => ({ t: t.replace('{n}', n.toLocaleString('fr-FR')), s, xp: Math.max(15, Math.min(60, Math.round(n * u / 5) * 5)) })));
+const QBONUS = 50, QN = 3;
+// Tirage du jour : la date sert de graine, donc la même quête pour tout le monde ce jour-là.
+function dailyQuest(k) {
+  let a = 2166136261; for (const c of 'leveled-' + k) a = Math.imul(a ^ c.charCodeAt(0), 16777619);
+  const r = () => { a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+  const st = Object.keys(QSTAT); for (let i = st.length - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [st[i], st[j]] = [st[j], st[i]]; }
+  return st.slice(0, QN).map(x => { const pool = QUESTS.filter(q => q.s === x); return pool[Math.floor(r() * pool.length)]; });
+}
+const questXp = () => Object.values(db.quests).reduce((a, t) => a + t.reduce((b, x) => b + (+x.xp || 0), 0) + (t.length >= QN ? QBONUS : 0), 0);
+const questCount = () => Object.values(db.quests).reduce((a, t) => a + t.length, 0);
+function questCard() {
+  const k = iso(T), q = dailyQuest(k), done = db.quests[k] || [], all = done.length >= q.length, tot = q.reduce((a, x) => a + x.xp, 0) + QBONUS;
+  return `<section class="card quest">
+      <div class="card-head"><span class="label">Quête du jour</span><span class="small muted">${done.length}/${q.length}</span></div>
+      ${q.map((x, i) => { const ok = done.some(t => t.i === i); return `<button class="qrow${ok ? ' ok' : ''}" data-act="quest" data-i="${i}" aria-pressed="${ok}"><span class="qbox" aria-hidden="true"></span><span class="qtxt"><b>${esc(x.t)}</b><span>${QSTAT[x.s]}</span></span>${V2() ? `<span class="qxp">+${x.xp} XP</span>` : ''}</button>`; }).join('')}
+      <p class="qreward${all ? ' ok' : ''}">${all ? 'Quête accomplie' + (V2() ? ` : +${tot} XP` : '.') : V2() ? `Récompense complète : +${tot} XP, dont ${QBONUS} de bonus` : 'Coche chaque objectif une fois fait.'}</p>
+    </section>`;
+}
+async function toggleQuest(i) {
+  const k = iso(T), q = dailyQuest(k), cur = db.quests[k] ??= [], at = cur.findIndex(t => t.i === i);
+  if (!q[i]) return;
+  if (at >= 0) cur.splice(at, 1);
+  else { cur.push({ i, xp: q[i].xp, s: q[i].s }); if (cur.length === q.length) pop({ title: 'Quête accomplie', html: `Les ${q.length} objectifs du jour sont faits.${V2() ? `<br><b>+${q.reduce((a, x) => a + x.xp, 0) + QBONUS} XP</b>` : ''}`, actions: [['Continuer', '', true]], auto: 6000 }); }
+  render(true);
+  failed((await sb.from('quests').upsert({ user_id: user.id, day: k, tasks: cur })).error);
+}
+
+/* ---------- Stats et radar ---------- */
+const TITLES = ['Débutant', 'Apprenti', 'Initié', 'Confirmé', 'Vétéran', 'Élite', 'Maître', 'Champion', 'Légende'];
+function hunterStats() {
+  const q = { f: 0, e: 0, a: 0, v: 0 }; let full = 0;
+  for (const t of Object.values(db.quests)) { for (const x of t) if (x.s in q) q[x.s]++; if (t.length >= QN) full++; }
+  const st = Object.values(db.stats), sets = st.reduce((a, x) => a + x.sets, 0), charge = st.reduce((a, x) => a + Math.max(0, x.max_kg - x.first_kg), 0);
+  const seances = Object.values(db.workouts).filter(w => w.done).length, pes = Object.keys(db.weights).length;
+  return [['Force', 10 + q.f * 2 + Math.floor(sets / 10) + Math.floor(charge / 2)], ['Endurance', 10 + q.e * 2 + seances], ['Agilité', 10 + q.a * 2 + Math.floor(sets / 30)],
+    ['Volonté', 10 + q.v * 2 + full * 2], ['Régularité', 10 + seances + Math.floor(pes / 2) + full]];
+}
+function radar(vals) {
+  const n = vals.length, max = Math.max(20, ...vals.map(v => v[1])) * 1.1, cx = 170, cy = 122, R = 84, f = x => x.toFixed(1);
+  const pt = (i, r) => { const a = -Math.PI / 2 + i * 2 * Math.PI / n; return [cx + Math.cos(a) * r, cy + Math.sin(a) * r]; };
+  const poly = g => vals.map((v, i) => pt(i, g(v)).map(f).join(',')).join(' ');
+  return `<svg class="radar" viewBox="0 0 340 240" role="img" aria-label="${vals.map(v => v[0] + ' ' + v[1]).join(', ')}">
+    ${[1, 0.66, 0.33].map(k => `<polygon class="ring" points="${poly(() => R * k)}"/>`).join('')}
+    ${vals.map((v, i) => { const [x, y] = pt(i, R); return `<line class="ring" x1="${cx}" y1="${cy}" x2="${f(x)}" y2="${f(y)}"/>`; }).join('')}
+    <polygon class="shape" points="${poly(v => R * v[1] / max)}"/>
+    ${vals.map((v, i) => { const [x, y] = pt(i, R * v[1] / max); return `<circle class="node" cx="${f(x)}" cy="${f(y)}" r="3"/>`; }).join('')}
+    ${vals.map((v, i) => { const [x, y] = pt(i, R + 16); return `<text x="${f(x)}" y="${f(y)}" text-anchor="${Math.abs(x - cx) < 6 ? 'middle' : x > cx ? 'start' : 'end'}" dominant-baseline="middle">${v[0]}</text>`; }).join('')}
+  </svg>`;
+}
+function statusCard() {
+  const r = rankInfo(), v = hunterStats(), max = Math.max(20, ...v.map(x => x[1])) * 1.1;
+  return `<section class="card rank status">
+      <div class="card-head"><span class="label">Statut${db.profile.prenom ? ' : ' + esc(db.profile.prenom) : ''}</span><span class="small muted">${int(r.total)} XP</span></div>
+      <div class="st-top"><span>Rang <b>${r.rank}</b></span><span>Titre <b>${TITLES[r.i]}</b></span></div>
+      ${v.map(([n, x]) => `<div class="stat"><div class="row between"><span>${n}</span><b>${x}</b></div><div class="gauge" aria-hidden="true"><i style="width:${Math.round(x / max * 100)}%"></i></div></div>`).join('')}
+      ${radar(v)}
+      <p class="small muted">Les stats montent avec tes séries, tes séances, tes pesées et les quêtes du jour.</p>
+    </section>`;
+}
+
+/* ---------- Profil public et amis ---------- */
+const avatar = (src, name, cls = '') => `<span class="avatar ${cls}">${src ? `<img src="${esc(src)}" alt="">` : `<span>${esc(String(name || '?').trim().charAt(0).toUpperCase() || '?')}</span>`}</span>`;
+const SHARE = [['rang', 'Rang, XP et stats'], ['seances', 'Séances faites'], ['poids', 'Poids et évolution'], ['sante', 'Pas du jour']];
+let lastCard = null, cardTimer = 0, friendBusy = false;
+// Résumé que les amis peuvent voir ; le serveur ne leur donne que les parties partagées.
+function pushCard() {
+  if (!db || !user) return;
+  const r = rankInfo(), s = series(), done = Object.entries(db.workouts).filter(x => x[1].done).map(x => x[0]).sort(), mon = iso(monday());
+  let pas = null; try { const H = source().id === 'google' ? health() : null; pas = H?.steps ? H.steps[H.steps.length - 1].v : null; } catch (e) {}
+  const card = { rang: { r: r.rank, xp: r.total, st: hunterStats().map(x => x[1]) }, seances: { sem: done.filter(d => d >= mon).length, tot: done.length, last: done[done.length - 1] || null },
+    poids: s.length ? { kg: s[s.length - 1].v, d: Math.round((s[s.length - 1].v - s[0].v) * 10) / 10 } : null, sante: pas != null ? { pas: Math.round(pas) } : null };
+  const j = JSON.stringify(card); if (j === lastCard) return;
+  lastCard = j; sb.from('profiles').update({ card }).eq('user_id', user.id).then(x => { if (x.error) lastCard = null; });
+}
+async function loadFriends() {
+  const r = await sb.rpc('friends_list');
+  if (!r.error && db) { db.friends = r.data || []; if (current === 'amis' || current === 'accueil' || current === 'compte') render(true); }
+}
+async function friendSet(id, accept) {
+  if (friendBusy) return; friendBusy = true;
+  const r = await sb.rpc('friend_set', { other: id, accept }); friendBusy = false;
+  if (r.error) return toast('Action impossible pour le moment. Réessaie.');
+  loadFriends();
+}
+const num = v => (isFinite(+v) ? +v : 0);
+function friendBits(c) {
+  const b = [];
+  if (c.seances) b.push(`${num(c.seances.sem)} séance${num(c.seances.sem) > 1 ? 's' : ''} cette semaine, ${num(c.seances.tot)} au total`);
+  if (c.poids) b.push(`${kg(num(c.poids.kg))} kg, ${delta(num(c.poids.d)).t} kg depuis le début`);
+  if (c.sante) b.push(`${int(num(c.sante.pas))} pas aujourd'hui`);
+  return b;
+}
+function friendRow(f) {
+  const c = f.card || {}, name = f.prenom || '@' + f.username, bits = friendBits(c);
+  return `<div class="friend">${avatar(f.avatar, f.prenom || f.username)}
+      <div class="f-main"><b>${esc(name)}</b><span class="small muted">@${esc(f.username)}${c.rang ? ` · Rang ${esc(c.rang.r)} · ${int(num(c.rang.xp))} XP` : ''}</span>
+        ${bits.map(t => `<span class="small">${esc(t)}</span>`).join('')}${!c.rang && !bits.length ? "<span class=\"small muted\">Ne partage rien pour l'instant.</span>" : ''}</div>
+      <button class="rm" data-act="fr-no" data-id="${esc(f.friend_id)}" data-n="${esc(name)}">Retirer</button></div>`;
+}
+function vAmis() {
+  const p = db.profile, F = db.friends, rec = F.filter(f => f.etat === 'recue'), amis = F.filter(f => f.etat === 'ami'), env = F.filter(f => f.etat === 'envoyee');
+  return header('Amis', `${amis.length} ami${amis.length > 1 ? 's' : ''}`) + `<div class="stack">
+    <section class="card">
+      <div class="card-head"><span class="label">Ton identifiant</span><button class="link" data-go="compte">Modifier</button></div>
+      <div class="row between"><b class="myid">@${esc(p.username || '')}</b><button class="mini primary" data-act="copy-id">Copier</button></div>
+      <p class="small muted" style="margin-top:8px">Donne-le à un ami pour qu'il t'ajoute.</p>
+    </section>
+    <section class="card">
+      <div class="card-head"><span class="label">Ajouter un ami</span></div>
+      <form class="form-col" id="form-ami">
+        <label class="field">Identifiant de ton ami<input id="ami-id" maxlength="21" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="Ex. alex1234" required></label>
+        <button class="btn primary" type="submit">Envoyer la demande</button>
+      </form>
+    </section>
+    ${rec.length ? `<section class="card"><div class="card-head"><span class="label">Demandes reçues</span></div>
+      ${rec.map(f => `<div class="friend">${avatar(f.avatar, f.prenom || f.username)}<div class="f-main"><b>${esc(f.prenom || '@' + f.username)}</b><span class="small muted">@${esc(f.username)}</span></div>
+        <div class="f-acts"><button class="mini primary" data-act="fr-ok" data-id="${esc(f.friend_id)}">Accepter</button><button class="rm" data-act="fr-no" data-id="${esc(f.friend_id)}">Refuser</button></div></div>`).join('')}</section>` : ''}
+    <section class="card">
+      <div class="card-head"><span class="label">Mes amis</span></div>
+      ${amis.length ? amis.map(friendRow).join('') : env.length ? '' : "<p class=\"small muted\">Aucun ami pour l'instant.</p>"}
+      ${env.map(f => `<div class="friend"><span class="avatar"><span>?</span></span><div class="f-main"><b>@${esc(f.username)}</b><span class="small muted">Demande envoyée, en attente</span></div><button class="rm" data-act="fr-no" data-id="${esc(f.friend_id)}">Annuler</button></div>`).join('')}
+    </section>
+    <section class="card">
+      <div class="card-head"><span class="label">Ce que tes amis voient</span></div>
+      ${SHARE.map(([k, l]) => { const on = p.share?.[k] === true; return `<button class="qrow tog${on ? ' ok' : ''}" data-act="share" data-k="${k}" aria-pressed="${on}"><span class="qbox" aria-hidden="true"></span><span class="qtxt"><b>${l}</b></span><span class="qxp">${on ? 'Visible' : 'Caché'}</span></button>`; }).join('')}
+      <p class="small muted" style="margin-top:8px">Tes amis voient toujours ton prénom, ton identifiant et ta photo. Le reste dépend de ces réglages.</p>
+    </section>
+  </div>`;
+}
+function ranking() {
+  const amis = db.friends.filter(f => f.etat === 'ami' && f.card?.rang); if (!amis.length) return '';
+  const me = rankInfo(), all = [{ me: true, n: db.profile.prenom || 'Toi', a: db.profile.avatar, r: me.rank, xp: me.total }, ...amis.map(f => ({ n: f.prenom || '@' + f.username, a: f.avatar, r: String(f.card.rang.r), xp: num(f.card.rang.xp) }))].sort((x, y) => y.xp - x.xp);
+  return `<section class="card"><div class="card-head"><span class="label">Classement</span><button class="link" data-go="amis">Amis</button></div>
+    ${all.slice(0, 6).map((x, i) => `<div class="friend${x.me ? ' me' : ''}"><span class="pos">${i + 1}</span>${avatar(x.a, x.n)}<div class="f-main"><b>${esc(x.n)}</b><span class="small muted">Rang ${esc(x.r)}</span></div><b class="qxp">${int(x.xp)} XP</b></div>`).join('')}</section>`;
+}
+async function setAvatar(file) {
+  try {
+    const url = URL.createObjectURL(file), img = new Image(); img.src = url; await img.decode();
+    const sz = Math.min(img.naturalWidth, img.naturalHeight), c = document.createElement('canvas'); c.width = c.height = 192;
+    c.getContext('2d').drawImage(img, (img.naturalWidth - sz) / 2, (img.naturalHeight - sz) / 2, sz, sz, 0, 0, 192, 192);
+    URL.revokeObjectURL(url);
+    if (await saveProfile({ avatar: c.toDataURL('image/jpeg', 0.82) })) { toast('Photo enregistrée.'); render(true); }
+  } catch (e) { toast("Cette image n'a pas pu être lue. Essaie une autre photo."); }
+}
+
 function rankCard() {
   const r = rankInfo();
   if (local.rank != null && r.i > local.rank) setTimeout(() => pop({ title: 'Nouveau rang', html: `Tu passes au <b>rang ${r.rank}</b>.<br>${int(r.total)} XP gagnés jusqu'ici.`, actions: [['Continuer', '', true]] }), 300);
@@ -308,7 +488,7 @@ function rankCard() {
 }
 function rankDetail() {
   const r = rankInfo();
-  return `<section class="card rank">
+  return statusCard() + `<section class="card rank">
       <div class="card-head"><span class="label">Échelle des rangs</span><span class="small muted">${int(r.total)} XP</span></div>
       <div class="ladder">${RANKS.map((x, j) => `<div class="${j < r.i ? 'ok' : j === r.i ? 'on' : ''}"><b>${x[0]}</b><span>${x[1] >= 1000 ? (x[1] / 1000).toLocaleString('fr-FR') + 'k' : x[1]}</span></div>`).join('')}</div>
       <div class="gauge" style="margin-top:14px"><i style="width:${r.pct}%"></i></div>
@@ -316,7 +496,7 @@ function rankDetail() {
     </section>
     <section class="card">
       <div class="card-head"><span class="label">D'où viennent tes points</span></div>
-      ${r.parts.map(p => `<div class="row between xp-line"><span><b>${p.nom}</b><span class="small muted">${p.txt} × ${p.u} XP</span></span><span class="xp-val">${int(p.pts)}</span></div>`).join('')}
+      ${r.parts.map(p => `<div class="row between xp-line"><span><b>${p.nom}</b><span class="small muted">${p.d ?? `${p.txt} × ${p.u} XP`}</span></span><span class="xp-val">${int(p.pts)}</span></div>`).join('')}
     </section>`;
 }
 
@@ -371,7 +551,7 @@ function weekStrip(selectable) {
     const cls = `day${isT ? ' today' : ''}${selectable && selDay === i ? ' sel' : ''}`;
     return selectable ? `<button class="${cls}" data-act="sel" data-i="${i}" aria-label="${WDN[i]}">${inner}</button>` : `<div class="${cls}">${inner}</div>`; }).join('')}</div>`;
 }
-const header = (title, sub, noAcct) => `<header class="sky"><div class="brand">Leveled</div>${noAcct ? '' : `<button class="acct" data-go="compte" aria-label="Mon compte">${ICON.user}</button>`}<h1>${title}</h1><p class="sub">${sub}</p></header>`;
+const header = (title, sub, noAcct) => `<header class="sky"><div class="brand">Leveled</div>${noAcct ? '' : `<button class="acct" data-go="compte" aria-label="Mon compte">${db?.profile?.avatar ? `<img src="${esc(db.profile.avatar)}" alt="">` : ICON.user}</button>`}<h1>${title}</h1><p class="sub">${sub}</p></header>`;
 const h2 = t => `<h2 style="font-family:var(--font-display);font-size:22px;line-height:1.2">${t}</h2>`;
 
 /* ---------- Vues ---------- */
@@ -393,13 +573,14 @@ function vAccueil() {
   }
   const prenom = db.profile.prenom ? ' ' + esc(db.profile.prenom) : '', H = source().id === 'google' ? health() : null, stp = H?.steps ? H.steps[H.steps.length - 1].v : null, hasProg = Object.keys(db.profile.program || {}).some(x => workout(x));
   return header('Bonjour' + prenom, cap(dLong(T))) + `<div class="stack">${statut}
+    ${questCard()}
     <section class="card">
       <div class="card-head"><span class="label">Poids</span>${last ? '<button class="link" data-go="poids">Détail</button>' : ''}</div>
       ${poids}
     </section>
     <section class="card">
       <div class="card-head"><span class="label">Séance du jour</span><span class="small muted">${w ? (+w.duree || 0) + ' min' : ''}</span></div>
-      ${!hasProg ? `${h2('Aucun programme pour l\'instant')}<p class="muted small" style="margin:4px 0 14px">Compose tes séances jour par jour, avec tes exercices.</p><button class="btn primary" data-go="seances">Créer mon programme</button>`
+      ${!hasProg ? `${h2('Aucun programme pour l\'instant')}<p class="muted small" style="margin:4px 0 14px">Compose ta semaine type une fois : elle revient chaque semaine.</p><button class="btn primary" data-go="seances">Créer mon programme</button>`
       : w ? `${h2(esc(w.nom))}
         <p class="muted small" style="margin:4px 0 14px">${w.ex.length} exercice${w.ex.length > 1 ? 's' : ''} : ${w.ex.slice(0, 3).map(e => esc(e.nom)).join(', ')}${w.ex.length > 3 ? '…' : ''}</p>
         <button class="btn ${done ? 'done' : 'primary'}" data-go="seances">${done ? 'Séance validée' : 'Commencer la séance'}</button>`
@@ -409,6 +590,7 @@ function vAccueil() {
       <div class="card-head"><span class="label">Cette semaine</span><button class="link" data-go="seances">Planning</button></div>
       ${weekStrip(false)}
     </section>
+    ${ranking()}
     ${H ? `<div class="row between" style="padding:0 2px"><span class="label">Santé</span><span class="small muted">Google Health</span></div>
     <div class="tiles">
       <button class="tile" data-go="sante"><span class="ico">${ICON.steps}</span><b>${stp != null ? int(stp) : '–'}</b><span>pas sur 10 000</span></button>
@@ -419,7 +601,7 @@ function vAccueil() {
 }
 
 function vSeances() {
-  const d = weekDate(selDay), k = iso(d), w = workout(selDay), st = status(d), rec = db.workouts[k];
+  const d = weekDate(selDay), k = iso(d), w = workout(selDay), st = status(d), rec = db.workouts[k], P = db.profile.program?.[selDay], nbS = WDN.filter((x, i) => workout(i)).length, jour = WDN[selDay].toLowerCase();
   const m0 = new Date(T.getFullYear(), T.getMonth(), 1, 12), nb = new Date(T.getFullYear(), T.getMonth() + 1, 0).getDate();
   let cal = WD.map(l => `<span class="wd">${l}</span>`).join('') + '<span></span>'.repeat(wd(m0)), nDone = 0;
   for (let i = 1; i <= nb; i++) { const dd = new Date(T.getFullYear(), T.getMonth(), i, 12), s2 = status(dd);
@@ -427,6 +609,11 @@ function vSeances() {
     cal += `<span class="dot ${s2}${iso(dd) === iso(T) ? ' today' : ''}">${i}</span>`; }
   return header('Séances', `${nDone} séance${nDone > 1 ? 's' : ''} faite${nDone > 1 ? 's' : ''} ce mois-ci`) + `<div class="stack">
     <section class="card">${weekStrip(true)}</section>
+    <section class="card">
+      <div class="card-head"><span class="label">Mon programme de la semaine</span><span class="small muted">${nbS} séance${nbS > 1 ? 's' : ''}</span></div>
+      <div class="plan">${WDN.map((n, i) => { const p = workout(i); return `<button class="planrow${selDay === i ? ' sel' : ''}${p ? '' : ' off'}" data-act="sel" data-i="${i}"><span class="pd">${n.slice(0, 3)}</span><span class="pn">${p ? esc(p.nom) : 'Repos'}</span><span class="small muted">${p ? p.ex.length + ' exo' + (p.ex.length > 1 ? 's' : '') : ''}</span></button>`; }).join('')}</div>
+      <p class="small muted" style="margin-top:10px">Ce programme revient chaque semaine. Touche un jour pour composer sa séance ci-dessous.</p>
+    </section>
     <section class="card">
       <div class="card-head"><span class="label">${WDN[selDay]} ${dShort(d)}</span><span class="small muted">${w ? (+w.duree || 0) + ' min' : ''}</span></div>
       ${w ? `<div style="margin-bottom:10px">${h2(esc(w.nom))}</div>
@@ -447,6 +634,15 @@ function vSeances() {
         <label class="field">Charge (kg)<input id="ex-kg" type="number" inputmode="decimal" min="0" step="0.5" value="0"></label>
         <button class="btn ghost wide" type="submit">Ajouter au programme</button>
       </form>
+    </section>
+    <section class="card">
+      <div class="card-head"><span class="label">Séance du ${jour}</span></div>
+      <form class="addform" id="form-seance" style="margin-top:0">
+        <label class="field wide">Nom de la séance<input id="se-nom" maxlength="40" value="${esc(P?.nom ?? '')}" placeholder="Ex. Pectoraux et triceps" required></label>
+        <label class="field">Durée (min)<input id="se-duree" type="number" inputmode="numeric" min="5" max="300" value="${+P?.duree || 45}" required></label>
+        <button class="btn ghost" type="submit" style="grid-column:2/-1;align-self:end">Enregistrer</button>
+      </form>
+      ${w ? `<button class="rm" data-act="rm-day" style="margin-top:8px">Retirer la séance du ${jour}</button>` : ''}
     </section>
     <section class="card">
       <div class="card-head"><span class="label">${cap(T.toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' }))}</span></div>
@@ -642,11 +838,18 @@ function vCompte() {
   return header('Mon compte', esc(user.email)) + `<div class="stack">
     <section class="card">
       <div class="card-head"><span class="label">Profil</span></div>
+      <div class="row" style="gap:14px;margin-bottom:14px;flex-wrap:nowrap">${avatar(p.avatar, p.prenom, 'lg')}
+        <div class="form-col" style="gap:4px;flex:1"><label class="btn ghost">Changer la photo<input type="file" id="avatar-file" accept="image/*" hidden></label>${p.avatar ? '<button class="rm" data-act="avatar-rm">Retirer la photo</button>' : ''}</div></div>
       <form class="form-col" id="form-profil">
         <label class="field">Prénom<input id="profil-prenom" maxlength="40" autocomplete="given-name" value="${esc(p.prenom)}" placeholder="Ton prénom"></label>
+        <label class="field">Identifiant (pour tes amis)<input id="profil-id" maxlength="20" autocomplete="off" autocapitalize="none" spellcheck="false" value="${esc(p.username)}" placeholder="Ex. alex1234" required></label>
         <label class="field">Objectif de poids (kg)<input id="profil-objectif" type="number" inputmode="decimal" step="0.1" min="20" max="400" value="${p.goal_kg ?? ''}" placeholder="Ex. 82"></label>
         <button class="btn primary" type="submit">Enregistrer</button>
       </form>
+    </section>
+    <section class="card">
+      <div class="card-head"><span class="label">Amis</span><span class="small muted">@${esc(p.username || '')}</span></div>
+      <button class="btn ghost" data-go="amis">${(n => n ? `Mes amis · ${n} demande${n > 1 ? 's' : ''} reçue${n > 1 ? 's' : ''}` : 'Mes amis')(db.friends.filter(f => f.etat === 'recue').length)}</button>
     </section>
     <section class="card">
       <div class="card-head"><span class="label">Ce que le compte garde</span></div>
@@ -698,7 +901,7 @@ function authError(e) {
 
 /* ---------- Navigation et actions ---------- */
 const TABS = [['accueil', 'Accueil', ICON.home, vAccueil], ['seances', 'Séances', ICON.bar, vSeances], ['progres', 'Progrès', ICON.trend, vProgres], ['poids', 'Poids', ICON.scale, vPoids], ['sante', 'Santé', ICON.heart, vSante]];
-const ROUTES = [...TABS.map(x => x[0]), 'compte'];
+const ROUTES = [...TABS.map(x => x[0]), 'compte', 'amis'];
 const view = document.getElementById('view'), tabs = document.getElementById('tabs');
 let current = 'accueil';
 function render(keepScroll) {
@@ -708,13 +911,14 @@ function render(keepScroll) {
   else if (!user) view.innerHTML = vAuth();
   else if (loadErr) view.innerHTML = header('Leveled', 'Connexion au serveur impossible', true) + `<div class="stack"><section class="card"><p style="margin-bottom:14px">Tes données n'ont pas pu être chargées. Vérifie ta connexion internet.</p><button class="btn primary" data-act="reload">Réessayer</button></section><button class="btn ghost" data-act="signout">Me déconnecter</button></div>`;
   else {
-    const t = current === 'compte' ? ['compte', '', '', vCompte] : (TABS.find(x => x[0] === current) || TABS[0]);
+    const t = current === 'compte' ? ['compte', '', '', vCompte] : current === 'amis' ? ['amis', '', '', vAmis] : (TABS.find(x => x[0] === current) || TABS[0]);
     view.innerHTML = t[3]();
     tabs.innerHTML = TABS.map(x => `<button data-go="${x[0]}" class="${x[0] === t[0] ? 'on' : ''}" ${x[0] === t[0] ? 'aria-current="page"' : ''}>${x[2]}<span>${x[1]}</span></button>`).join('');
   }
   view.scrollTop = keepScroll ? top : 0;
+  if (ready && !cardTimer) cardTimer = setTimeout(() => { cardTimer = 0; pushCard(); }, 3000);
 }
-function go(name) { current = name; try { if (location.hash.slice(1) !== name) history.replaceState(null, '', '#' + name); } catch (e) {} render(false); }
+function go(name) { if (name === 'amis' && db) loadFriends(); current = name; try { if (location.hash.slice(1) !== name) history.replaceState(null, '', '#' + name); } catch (e) {} render(false); }
 addEventListener('hashchange', () => { const h = location.hash.slice(1); if (ROUTES.includes(h) && h !== current) { current = h; render(false); } });
 
 document.addEventListener('click', e => {
@@ -738,6 +942,13 @@ document.addEventListener('click', e => {
   const k = iso(weekDate(selDay));
   if (act === 'sel') selDay = +a.dataset.i;
   if (act === 'unset') return unlogSet(+a.dataset.ex);
+  if (act === 'quest') return toggleQuest(+a.dataset.i);
+  if (act === 'copy-id') { navigator.clipboard.writeText(db.profile.username || '').then(() => toast('Identifiant copié.'), () => toast('Copie impossible : note-le à la main.')); return; }
+  if (act === 'fr-ok') return friendSet(a.dataset.id, true);
+  if (act === 'fr-no') { if (!a.dataset.n || confirm(`Retirer ${a.dataset.n} de tes amis ?`)) friendSet(a.dataset.id, false); return; }
+  if (act === 'share') { const sh = { ...(db.profile.share || {}) }; sh[a.dataset.k] = sh[a.dataset.k] !== true; saveProfile({ share: sh }); return render(true); }
+  if (act === 'avatar-rm') { saveProfile({ avatar: null }); return render(true); }
+  if (act === 'rm-day') { const prog = JSON.parse(JSON.stringify(db.profile.program || {})); if (confirm(`Retirer toute la séance du ${WDN[selDay].toLowerCase()} du programme ?`)) { delete prog[selDay]; saveProfile({ program: prog }); } }
   if (act === 'lib-pick') { document.getElementById('ex-nom').value = a.dataset.n; document.getElementById('lib-q').value = ''; document.getElementById('lib-results').innerHTML = ''; document.getElementById('ex-series').focus(); return; }
   if (act === 'done') {
     const rec = getW(k); rec.done = !rec.done;
@@ -791,12 +1002,32 @@ document.addEventListener('submit', async e => {
   if (id === 'form-profil') {
     const g = $('profil-objectif').value === '' ? null : Math.round(parseFloat($('profil-objectif').value) * 10) / 10;
     if (g != null && (!isFinite(g) || g < 20 || g > 400)) return toast('Objectif : entre 20 et 400 kg.');
-    if (await saveProfile({ prenom: $('profil-prenom').value.trim() || null, goal_kg: g })) toast('Profil enregistré.');
+    const un = $('profil-id').value.trim().toLowerCase().replace(/^@/, '');
+    if (!/^[a-z0-9_.]{3,20}$/.test(un)) return toast('Identifiant : 3 à 20 caractères, en minuscules, chiffres, point ou tiret bas.');
+    const patch = { prenom: $('profil-prenom').value.trim() || null, goal_kg: g, username: un };
+    const { error } = await sb.from('profiles').update(patch).eq('user_id', user.id);
+    if (error) return toast(error.code === '23505' ? 'Cet identifiant est déjà pris. Choisis-en un autre.' : 'Enregistrement impossible. Vérifie ta connexion et réessaie.');
+    Object.assign(db.profile, patch); toast('Profil enregistré.'); render(true);
+  }
+  if (id === 'form-seance') {
+    const nom = $('se-nom').value.trim().slice(0, 40); if (!nom) return;
+    const prog = JSON.parse(JSON.stringify(db.profile.program || {})), p = prog[selDay] = prog[selDay] || { ex: [] };
+    p.nom = nom; p.duree = Math.max(5, Math.min(300, Math.round(+$('se-duree').value) || 45));
+    if (await saveProfile({ program: prog })) toast(p.ex.length ? 'Séance enregistrée.' : 'Nom enregistré. Ajoute maintenant tes exercices.');
+    render(true);
+  }
+  if (id === 'form-ami') {
+    const h = $('ami-id').value.trim(); if (!h) return;
+    const r = await sb.rpc('friend_request', { handle: h });
+    if (r.error) return toast('Demande impossible pour le moment. Réessaie.');
+    toast({ envoyee: 'Demande envoyée.', amis: 'Vous êtes maintenant amis.', deja: 'Demande déjà envoyée.', soi: "C'est ton propre identifiant.", introuvable: 'Aucun compte avec cet identifiant.', limite: 'Trop de demandes en attente.' }[r.data] || 'Demande envoyée.');
+    if (r.data === 'envoyee' || r.data === 'amis') { $('ami-id').value = ''; loadFriends(); }
   }
 });
 
 document.addEventListener('change', e => {
   if (e.target.id === 'prog-ex') { progEx = e.target.value; render(true); }
+  if (e.target.id === 'avatar-file' && e.target.files[0] && db) setAvatar(e.target.files[0]);
 });
 // Bibliothèque d'exercices (free-exercise-db, domaine public) : chargée à la première recherche.
 const norm = t => t.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
@@ -819,3 +1050,17 @@ sb.auth.onAuthStateChange((ev, session) => setTimeout(() => {
   else { db = null; current = 'accueil'; rest = null; widgetCode = null; render(false); }
 }, 0));
 setInterval(tick, 250);
+
+// Écran de chargement au lancement : la barre va de 0 à 100 et attend les données avant de finir.
+{
+  const sp = document.createElement('div'); sp.id = 'splash';
+  sp.innerHTML = '<img src="icons/logo.png" alt="" width="160" height="160"><p class="sp-a">Système initialisé</p><p class="sp-b">Bienvenue</p><div class="sp-row"><span>Chargement des quêtes…</span><b id="sp-pct">0 %</b></div><div class="sp-bar"><i id="sp-fill"></i></div>';
+  document.body.appendChild(sp);
+  let pct = 0; const t0 = Date.now();
+  const iv = setInterval(() => {
+    const ready = !booting && (!user || db || loadErr);
+    pct = Math.min(100, pct + (ready || Date.now() - t0 > 12000 ? 5 : pct < 88 ? 2 : 0));
+    document.getElementById('sp-pct').textContent = pct + ' %'; document.getElementById('sp-fill').style.width = pct + '%';
+    if (pct >= 100) { clearInterval(iv); sp.classList.add('out'); setTimeout(() => sp.remove(), 450); }
+  }, 35);
+}
