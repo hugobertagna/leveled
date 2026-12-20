@@ -698,3 +698,45 @@ button{-webkit-tap-highlight-color:transparent}
 [data-skin][data-hud] nav button{border-radius:0;padding:9px 0 7px}
 [data-skin][data-hud] nav button.on{background:none}
 [data-skin][data-hud] .toast{border-radius:10px}
+
+/* HUD : teintes « fenêtre système » (bleu nuit, cyan lumineux), police fine, jaune pour les notifications et les gains. */
+:root[data-skin][data-hud]{
+  --cloud:#030816; --backdrop:#01040C; --surface:#071226;
+  --ink:#EAF6FF; --ink-soft:#8FB2D9; --line:#12305E;
+  --sky:#4FC3FF; --sky-deep:#9ADFFF; --beam:#1E7BFF; --frame:#4FC3FF; --glow:rgba(79,195,255,.4);
+  --gold:#FFD54A;
+  --font-body:"Rajdhani","DM Sans","Segoe UI",system-ui,sans-serif;
+}
+[data-skin][data-hud] body{font-size:17px;font-weight:500;line-height:1.35;letter-spacing:.01em}
+[data-skin][data-hud] .app{background:radial-gradient(120% 60% at 50% 0%,#0B2254 0%,#051030 38%,#030816 72%)}
+[data-skin][data-hud] .small{font-size:14.5px}
+[data-skin][data-hud] b,[data-skin][data-hud] strong,[data-skin][data-hud] .qtxt b,[data-skin][data-hud] .pn,[data-skin][data-hud] .f-main b{font-weight:600}
+[data-skin][data-hud] .sky h1{font-weight:500;letter-spacing:.24em;color:#fff;text-shadow:0 0 14px rgba(79,195,255,.75),0 0 2px rgba(255,255,255,.6)}
+[data-skin][data-hud] .sky .sub{color:#7FA6D6}
+[data-skin][data-hud] h2{font-weight:500;letter-spacing:.1em;text-shadow:0 0 12px rgba(79,195,255,.5)}
+[data-skin][data-hud] .big,[data-skin][data-hud] .rank-xp,[data-skin][data-hud] .time{font-weight:500;text-shadow:0 0 16px rgba(79,195,255,.6)}
+[data-skin][data-hud] .card-head .label,[data-skin][data-hud] .label{font-weight:600;color:var(--sky-deep);letter-spacing:.24em;text-shadow:0 0 10px rgba(79,195,255,.45)}
+[data-skin][data-hud] .card,[data-skin][data-hud] .card.rank{border-top-color:rgba(79,195,255,.16)}
+[data-skin][data-hud] .btn,[data-skin][data-hud] .mini{font-weight:600}
+[data-skin][data-hud] .btn.primary,[data-skin][data-hud] .mini.primary{background:linear-gradient(180deg,rgba(40,130,255,.55),rgba(14,58,150,.55));border:1px solid var(--sky);color:#fff;text-shadow:0 0 10px rgba(154,223,255,.8);box-shadow:0 0 14px rgba(79,195,255,.25),inset 0 0 12px rgba(79,195,255,.18)}
+[data-skin][data-hud] .btn.ghost,[data-skin][data-hud] .btn.done{background:rgba(79,195,255,.07);border:1px solid rgba(79,195,255,.28)}
+[data-skin][data-hud] .field{font-size:13px;font-weight:600;letter-spacing:.06em}
+[data-skin][data-hud] .field input,[data-skin][data-hud] .field select,[data-skin][data-hud] .mini-field input{font-family:var(--font-body);font-weight:500;font-size:18px;background:rgba(79,195,255,.07)}
+[data-skin][data-hud] .qtxt b,[data-skin][data-hud] .pn{font-size:16px}
+[data-skin][data-hud] .qxp,[data-skin][data-hud] .xp-val{color:var(--gold);font-size:14px;text-shadow:0 0 10px rgba(255,213,74,.45)}
+[data-skin][data-hud] .qreward{font-size:13px}
+[data-skin][data-hud] .qreward.ok{color:var(--gold);text-shadow:0 0 10px rgba(255,213,74,.45)}
+[data-skin][data-hud] .qbox{border-color:var(--sky);box-shadow:0 0 8px rgba(79,195,255,.35)}
+[data-skin][data-hud] .gauge{background:#0B1E44}
+[data-skin][data-hud] .gauge i{background:linear-gradient(90deg,#1E7BFF,#9ADFFF);box-shadow:0 0 10px rgba(79,195,255,.7)}
+[data-skin][data-hud] .radar .shape{filter:drop-shadow(0 0 6px rgba(79,195,255,.6))}
+[data-skin][data-hud] .radar text{font-family:var(--font-body);font-weight:600;font-size:12px;fill:#8FB2D9}
+[data-skin][data-hud] nav{background:linear-gradient(to top,#030816 62%,rgba(3,8,22,0))}
+[data-skin][data-hud] nav button{font-weight:600;font-size:10.5px;color:#5E7DA8}
+[data-skin][data-hud] .pop-win{background:linear-gradient(180deg,rgba(10,30,74,.96),rgba(5,14,38,.97));border:1px solid var(--sky);border-radius:6px;box-shadow:0 0 30px rgba(79,195,255,.35),0 20px 50px rgba(0,0,0,.7),inset 0 0 24px rgba(79,195,255,.12)}
+[data-skin][data-hud] .pop-ico{border:1px solid var(--gold);background:rgba(255,213,74,.1);color:var(--gold);text-shadow:0 0 10px rgba(255,213,74,.7)}
+[data-skin][data-hud] .pop-ico::before{display:none}
+[data-skin][data-hud] .pop-title{border:0;box-shadow:none;font-weight:600;letter-spacing:.3em;color:#fff;text-shadow:0 0 12px rgba(79,195,255,.8)}
+[data-skin][data-hud] .pop-msg{font-size:18px;font-weight:500;text-shadow:0 0 10px rgba(79,195,255,.45)}
+[data-skin][data-hud] .pop-msg b{font-style:normal;font-weight:600;color:var(--gold);text-shadow:0 0 12px rgba(255,213,74,.55)}
+[data-skin][data-hud] .toast{border:1px solid rgba(255,213,74,.5);background:rgba(8,20,48,.96);color:var(--gold);font-weight:600;text-shadow:0 0 10px rgba(255,213,74,.4)}
