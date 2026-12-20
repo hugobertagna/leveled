@@ -15,7 +15,6 @@ const dShort = d => d.toLocaleDateString('fr-FR', { day: 'numeric', month: 'shor
 const dLong = d => d.toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' });
 const cap = s => s.charAt(0).toUpperCase() + s.slice(1);
 const mmss = s => `${pad(Math.floor(s / 60))}:${pad(Math.floor(s % 60))}`;
-function rng(seed) { return () => { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
 const WD = ['L', 'M', 'M', 'J', 'V', 'S', 'D'];
 const WDN = ['Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi', 'Samedi', 'Dimanche'];
 
@@ -31,43 +30,10 @@ const ICON = {
   moon: '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M20 14.5A8 8 0 0 1 9.5 4 8 8 0 1 0 20 14.5z"/></svg>'
 };
 
-/* ---------- Programme de départ (copié dans le compte à sa création, modifiable ensuite) ---------- */
-const DEFAULT_PROG = {
-  0: { nom: 'Haut du corps, poussée', duree: 55, ex: [
-    { nom: 'Développé couché', s: 4, r: 8, kg: 60 }, { nom: 'Développé incliné haltères', s: 3, r: 10, kg: 22 },
-    { nom: 'Développé militaire', s: 3, r: 10, kg: 35 }, { nom: 'Élévations latérales', s: 3, r: 15, kg: 8 },
-    { nom: 'Extensions triceps poulie', s: 3, r: 12, kg: 25 }] },
-  2: { nom: 'Haut du corps, tirage', duree: 50, ex: [
-    { nom: 'Tractions assistées', s: 4, r: 8, kg: 0 }, { nom: 'Rowing barre', s: 4, r: 10, kg: 50 },
-    { nom: 'Tirage vertical', s: 3, r: 12, kg: 45 }, { nom: 'Face pull', s: 3, r: 15, kg: 20 },
-    { nom: 'Curl haltères', s: 3, r: 12, kg: 12 }] },
-  4: { nom: 'Jambes', duree: 60, ex: [
-    { nom: 'Squat', s: 4, r: 8, kg: 80 }, { nom: 'Presse à cuisses', s: 3, r: 12, kg: 140 },
-    { nom: 'Soulevé de terre roumain', s: 3, r: 10, kg: 70 }, { nom: 'Leg curl', s: 3, r: 12, kg: 35 },
-    { nom: 'Mollets debout', s: 4, r: 15, kg: 60 }] },
-  6: { nom: 'Corps entier et gainage', duree: 45, ex: [
-    { nom: 'Goblet squat', s: 3, r: 12, kg: 20 }, { nom: 'Pompes', s: 3, r: 15, kg: 0 },
-    { nom: 'Rowing haltère', s: 3, r: 12, kg: 22 }, { nom: 'Fentes marchées', s: 3, r: 16, kg: 12 },
-    { nom: 'Planche (secondes)', s: 3, r: 45, kg: 0 }] }
-};
-
-/* ---------- Exemples de la rubrique Santé (en attendant la liaison Google Health) ---------- */
-const STEPS = [8421, 11230, 6540, 9870, 12045, 10310, 7842];
-const SLEEP = [['L', 18], ['P', 42], ['L', 35], ['R', 22], ['L', 48], ['E', 6], ['P', 31], ['L', 40], ['R', 34], ['L', 52], ['E', 9], ['L', 29], ['R', 41], ['L', 30], ['E', 7]];
+/* ---------- Santé : données Google Health ---------- */
 const STAGE = { E: ['Éveil', 'var(--ember)'], R: ['Paradoxal', 'var(--stage-r)'], L: ['Léger', 'var(--sky)'], P: ['Profond', 'var(--stage-p)'] };
-const BPM = (() => { const r = rng(7), now = new Date().getHours(), out = [];
-  for (let i = 23; i >= 0; i--) { const h = (now - i + 24) % 24; let v = h < 7 ? 56 : 70; if (h === 18) v = 128; if (h === 19) v = 96; out.push({ h, v: Math.round(v + (r() - 0.5) * 8) }); }
-  return out; })();
-
 const hm = m => { const r = Math.round(m); return `${Math.floor(r / 60)} h ${pad(r % 60)}`; };
 const hhmm = t => { const d = new Date(t); return `${d.getHours()} h ${pad(d.getMinutes())}`; };
-function demoHealth() {
-  let t = 0; const tot = { E: 0, R: 0, L: 0, P: 0 };
-  const segs = SLEEP.map(([c, m]) => { const g = [c, t, m]; t += m; tot[c] += m; return g; });
-  return { demo: true, errors: [], steps: STEPS.map((v, i) => ({ d: day(i - 6), v })),
-    hr: { now: BPM[23].v, rest: Math.min(...BPM.map(b => b.v)), hourly: BPM.map(b => ({ h: b.h, v: b.v })) },
-    sleep: { asleep: t - tot.E, span: t, from: '23 h 38', to: '7 h 02', segs, tot } };
-}
 const STG = { AWAKE: 'E', RESTLESS: 'E', OUT_OF_BED: 'E', REM: 'R', LIGHT: 'L', ASLEEP: 'L', DEEP: 'P' };
 function realHealth(x) {
   const H = { demo: false, errors: x.errors || [], steps: null, hr: null, sleep: null };
@@ -80,7 +46,7 @@ function realHealth(x) {
   }
   return H;
 }
-const health = () => db.health?.data ? realHealth(db.health.data) : demoHealth();
+const health = () => db.health?.data ? realHealth(db.health.data) : null;
 
 /* ---------- État ---------- */
 let user = null, db = null, booting = true, loadErr = false;
@@ -120,7 +86,7 @@ async function load() {
   if (!user || user.id !== uid) return;
   let profile = p.data, err = p.error || w.error || s.error || lg.error || stt.error;
   if (!err && !profile) {
-    const ins = await sb.from('profiles').insert({ user_id: uid, prenom: user.user_metadata?.prenom || null, program: DEFAULT_PROG }).select().single();
+    const ins = await sb.from('profiles').insert({ user_id: uid, prenom: user.user_metadata?.prenom || null, program: {} }).select().single();
     profile = ins.data; err = ins.error;
   }
   if (err) { console.error(err); loadErr = true; render(false); return; }
@@ -343,7 +309,7 @@ function vAccueil() {
       ${pct != null ? `<div class="progress" aria-hidden="true"><i style="width:${(pct * 100).toFixed(0)}%"></i></div>` : ''}
       <div class="row between small muted" style="margin-top:8px"><span>${s.length > 1 ? `${delta(last.v - first.v).t} kg depuis le ${dShort(fromIso(first.d))}` : ''}</span>${goal != null ? `<span>Objectif ${kg(goal)} kg</span>` : '<button class="link" data-go="compte">Définir un objectif</button>'}</div>`;
   }
-  const prenom = db.profile.prenom ? ' ' + esc(db.profile.prenom) : '', H = health(), stp = H.steps ? H.steps[H.steps.length - 1].v : null;
+  const prenom = db.profile.prenom ? ' ' + esc(db.profile.prenom) : '', H = health(), stp = H?.steps ? H.steps[H.steps.length - 1].v : null, hasProg = Object.keys(db.profile.program || {}).some(x => workout(x));
   return header('Bonjour' + prenom, cap(dLong(T))) + `<div class="stack">
     <section class="card">
       <div class="card-head"><span class="label">Poids</span>${last ? '<button class="link" data-go="poids">Détail</button>' : ''}</div>
@@ -351,21 +317,22 @@ function vAccueil() {
     </section>
     <section class="card">
       <div class="card-head"><span class="label">Séance du jour</span><span class="small muted">${w ? (+w.duree || 0) + ' min' : ''}</span></div>
-      ${w ? `${h2(esc(w.nom))}
+      ${!hasProg ? `${h2('Aucun programme pour l\'instant')}<p class="muted small" style="margin:4px 0 14px">Compose tes séances jour par jour, avec tes exercices.</p><button class="btn primary" data-go="seances">Créer mon programme</button>`
+      : w ? `${h2(esc(w.nom))}
         <p class="muted small" style="margin:4px 0 14px">${w.ex.length} exercice${w.ex.length > 1 ? 's' : ''} : ${w.ex.slice(0, 3).map(e => esc(e.nom)).join(', ')}${w.ex.length > 3 ? '…' : ''}</p>
         <button class="btn ${done ? 'done' : 'primary'}" data-go="seances">${done ? 'Séance validée' : 'Commencer la séance'}</button>`
-      : `${h2('Repos')}<p class="muted small" style="margin-top:4px">${next ? 'Prochaine séance ' + dLong(next) + '.' : 'Aucune séance au programme. Ajoute des exercices dans Séances.'}</p>`}
+      : `${h2('Repos')}<p class="muted small" style="margin-top:4px">Prochaine séance ${next ? dLong(next) : ''}.</p>`}
     </section>
     <section class="card">
       <div class="card-head"><span class="label">Cette semaine</span><button class="link" data-go="seances">Planning</button></div>
       ${weekStrip(false)}
     </section>
-    <div class="row between" style="padding:0 2px"><span class="label">Santé</span>${H.demo ? '<span class="pill demo">Données d\'exemple</span>' : '<span class="small muted">Google Health</span>'}</div>
+    ${H ? `<div class="row between" style="padding:0 2px"><span class="label">Santé</span><span class="small muted">Google Health</span></div>
     <div class="tiles">
       <button class="tile" data-go="sante"><span class="ico">${ICON.steps}</span><b>${stp != null ? int(stp) : '–'}</b><span>pas sur 10 000</span></button>
       <button class="tile" data-go="sante"><span class="ico heart">${ICON.heartS}</span><b>${H.hr?.now ?? '–'}</b><span>bpm, dernière mesure</span></button>
       <button class="tile" data-go="sante"><span class="ico">${ICON.moon}</span><b>${H.sleep ? hm(H.sleep.asleep) : '–'}</b><span>de sommeil</span></button>
-    </div>
+    </div>` : ''}
   </div>`;
 }
 
@@ -447,13 +414,16 @@ function vPoids() {
 
 function vSante() {
   const H = health(), none = '<p class="note">Aucune donnée reçue de Google Health pour l\'instant.</p>';
+  if (!H) return header('Santé', 'Pas, sommeil et cœur depuis Google Health') + `<div class="stack"><section class="card">
+      <div class="card-head"><span class="label">Google Health</span></div>
+      ${h2('Aucune donnée de santé')}
+      <p class="small muted" style="margin:4px 0 14px">Relie ton compte Google Health pour voir ici les pas, le cœur et le sommeil de ta montre.</p>
+      <button class="btn primary" data-act="connect">Connecter Google Health</button>
+      ${connectMsg ? '<p class="note err" style="margin-top:10px">La liaison n\'a pas pu démarrer : elle n\'est pas encore configurée côté Google.</p>' : ''}
+    </section></div>`;
   const stp = H.steps ? H.steps[H.steps.length - 1].v : null, avg = H.steps ? H.steps.reduce((a, p) => a + p.v, 0) / H.steps.length : 0;
   const hr = H.hr, hrMax = hr && hr.hourly.length ? Math.max(...hr.hourly.map(p => p.v)) : 0;
-  const top = H.demo ? `<div class="row between" style="margin-bottom:10px"><span class="label">Google Health</span><span class="pill demo">Données d'exemple</span></div>
-      <p class="small muted" style="margin-bottom:12px">Tout ce qui suit est un exemple, pas tes vraies mesures. Relie ton compte Google Health pour voir les pas, le cœur et le sommeil de ta montre.</p>
-      <button class="btn primary" data-act="connect">Connecter Google Health</button>
-      ${connectMsg ? '<p class="note err" style="margin-top:10px">La liaison n\'a pas pu démarrer : elle n\'est pas encore configurée côté Google.</p>' : ''}`
-    : `<div class="row between" style="margin-bottom:10px"><span class="label">Google Health</span><span class="pill good">Relié</span></div>
+  const top = `<div class="row between" style="margin-bottom:10px"><span class="label">Google Health</span><span class="pill good">Relié</span></div>
       <p class="small muted" style="margin-bottom:12px">Dernière synchronisation ${iso(new Date(db.health.synced_at)) === iso(new Date()) ? 'à ' + hhmm(db.health.synced_at) : 'le ' + dShort(new Date(db.health.synced_at))}.</p>
       <button class="btn ghost" data-act="gh-sync" ${syncing ? 'disabled' : ''}>${syncing ? 'Synchronisation…' : 'Actualiser'}</button>
       ${H.errors.length ? `<p class="note err" style="margin-top:10px">Certaines données n'ont pas pu être lues : ${H.errors.map(e => esc(e.split(' : ')[0])).join(', ')}.</p>` : ''}
@@ -475,17 +445,6 @@ function vSante() {
       ${H.sleep ? `<div class="big" style="font-size:36px;margin-bottom:10px">${hm(H.sleep.asleep)}</div>
       ${H.sleep.segs.length ? `${sleepChart(H.sleep)}
       <div class="stages">${['E', 'R', 'L', 'P'].map(k => `<span><em><i style="background:${STAGE[k][1]}"></i>${STAGE[k][0]}</em><b>${H.sleep.tot[k] >= 60 ? hm(H.sleep.tot[k]) : Math.round(H.sleep.tot[k]) + ' min'}</b></span>`).join('')}</div>` : `<p class="small muted">De ${H.sleep.from} à ${H.sleep.to}. Le détail des phases n'est pas disponible pour cette nuit.</p>`}` : none}
-    </section>
-    <section class="card">
-      <div class="card-head"><span class="label">Widget iPhone</span><span class="pill demo">Aperçu</span></div>
-      <div class="home-mock">
-        <div class="widget" aria-label="Aperçu du widget">
-          <div class="row between"><span class="w-name">HugTrack</span><span class="w-ico">${ring((stp || 0) / 10000, 26, 5)}</span></div>
-          <div class="w-line" style="color:var(--ember)">${ICON.heartS}<b style="color:var(--ink)">${hr?.now ?? '–'}</b><span>bpm</span></div>
-          <div class="w-line" style="color:var(--sky-deep)">${ICON.steps}<b style="color:var(--ink)">${stp != null ? int(stp) : '–'}</b><span>pas</span></div>
-        </div>
-        <p>Sur l'écran d'accueil : le cœur et les pas, rien d'autre. Le widget n'existe pas encore, c'est un aperçu.</p>
-      </div>
     </section>
   </div>`;
 }
