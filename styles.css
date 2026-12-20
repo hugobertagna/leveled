@@ -440,3 +440,16 @@ button{-webkit-tap-highlight-color:transparent}
 
 /* Santé : ce que fournit la source choisie */
 .chips{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:14px}
+
+/* Santé : tuiles de choix de la source, avec le logo du service */
+.srcs{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+.src{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;min-width:0;min-height:78px;padding:12px 4px 10px;border:0;border-radius:16px;background:var(--cloud);color:var(--ink-soft);font-size:10.5px;font-weight:600;line-height:1.15;text-align:center;transition:background .2s,color .2s,box-shadow .2s}
+.src svg{width:28px;height:28px;flex:none}
+.src .wordmark{height:28px;display:grid;place-items:center;font-family:var(--font-display);font-weight:700;font-size:24px;line-height:1}
+.src span:last-child{max-width:100%;overflow:hidden;text-overflow:ellipsis}
+.src.on{background:var(--sky-soft);color:var(--ink);box-shadow:0 0 0 2px var(--sky)}
+[data-skin="system"] .src{background:rgba(2,8,24,.45)}
+[data-skin="system"] .src.on{background:rgba(47,140,255,.3);color:#fff;box-shadow:0 0 0 1px rgba(190,230,255,.5),0 0 20px rgba(47,140,255,.5)}
+[data-skin="system"] .chips{justify-content:center}
+.src .wordmark{height:auto;font-size:13px;letter-spacing:.08em;color:inherit}
+.src[data-v="garmin"] svg,.src[data-v="samsung"] svg{width:56px;height:56px;margin:-14px 0}
