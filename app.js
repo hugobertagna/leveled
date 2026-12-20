@@ -350,7 +350,7 @@ async function toggleQuest(i) {
   const k = iso(T), q = dailyQuest(k), cur = db.quests[k] ??= [], at = cur.findIndex(t => t.i === i);
   if (!q[i]) return;
   if (at >= 0) cur.splice(at, 1);
-  else { cur.push({ i, xp: q[i].xp, s: q[i].s }); if (cur.length === q.length) pop({ title: 'Quête accomplie', html: `Les ${q.length} objectifs du jour sont faits.${V2() ? `<br><b>+${q.reduce((a, x) => a + x.xp, 0) + QBONUS} XP</b>` : ''}`, actions: [['Continuer', '', true]], auto: 6000 }); }
+  else { cur.push({ i, xp: q[i].xp, s: q[i].s }); setTimeout(() => { const el = document.querySelector(`[data-act="quest"][data-i="${i}"]`); if (el) { el.classList.add('just'); const g = document.createElement('span'); g.className = 'xp-float'; g.textContent = `+${q[i].xp} XP`; el.appendChild(g); } }, 0); if (cur.length === q.length) pop({ title: 'Quête accomplie', html: `Les ${q.length} objectifs du jour sont faits.${V2() ? `<br><b>+${q.reduce((a, x) => a + x.xp, 0) + QBONUS} XP</b>` : ''}`, actions: [['Continuer', '', true]], auto: 6000 }); }
   render(true);
   failed((await sb.from('quests').upsert({ user_id: user.id, day: k, tasks: cur })).error);
 }
@@ -920,8 +920,19 @@ function render(keepScroll) {
   view.scrollTop = keepScroll ? top : 0;
   if (ready && !cardTimer) cardTimer = setTimeout(() => { cardTimer = 0; pushCard(); }, 3000);
 }
-function go(name) { if (name === 'amis' && db) loadFriends(); current = name; try { if (location.hash.slice(1) !== name) history.replaceState(null, '', '#' + name); } catch (e) {} render(false); }
-addEventListener('hashchange', () => { const h = location.hash.slice(1); if (ROUTES.includes(h) && h !== current) { current = h; render(false); } });
+// Changement de page : la nouvelle page glisse depuis le côté de l'onglet choisi, ses blocs arrivent l'un après l'autre.
+const ORDER = n => { const i = TABS.findIndex(x => x[0] === n); return i < 0 ? TABS.length : i; };
+function animatePage(dir) {
+  view.classList.remove('pg-l', 'pg-r', 'pg-up'); void view.offsetWidth;
+  view.classList.add(dir > 0 ? 'pg-r' : dir < 0 ? 'pg-l' : 'pg-up');
+  tabs.classList.remove('pop'); void tabs.offsetWidth; tabs.classList.add('pop');
+}
+tabs.addEventListener('animationend', () => tabs.classList.remove('pop'));
+view.addEventListener('animationend', e => { if (e.target === view) view.classList.remove('pg-l', 'pg-r', 'pg-up'); });
+function go(name) { if (name === 'amis' && db) loadFriends(); const dir = Math.sign(ORDER(name) - ORDER(current)); current = name; try { if (location.hash.slice(1) !== name) history.replaceState(null, '', '#' + name); } catch (e) {} render(false); animatePage(dir); }
+addEventListener('hashchange', () => { const h = location.hash.slice(1); if (ROUTES.includes(h) && h !== current) { const dir = Math.sign(ORDER(h) - ORDER(current)); current = h; render(false); animatePage(dir); } });
+// Sur iPhone, l'état « appuyé » (:active) ne s'affiche que si la page écoute le toucher.
+document.addEventListener('touchstart', () => {}, { passive: true });
 
 document.addEventListener('click', e => {
   if (e.target.id === 'pop') return closePop();

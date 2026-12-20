@@ -740,3 +740,50 @@ button{-webkit-tap-highlight-color:transparent}
 [data-skin][data-hud] .pop-msg{font-size:18px;font-weight:500;text-shadow:0 0 10px rgba(79,195,255,.45)}
 [data-skin][data-hud] .pop-msg b{font-style:normal;font-weight:600;color:var(--gold);text-shadow:0 0 12px rgba(255,213,74,.55)}
 [data-skin][data-hud] .toast{border:1px solid rgba(255,213,74,.5);background:rgba(8,20,48,.96);color:var(--gold);font-weight:600;text-shadow:0 0 10px rgba(255,213,74,.4)}
+
+/* ---------- Animations ---------- */
+/* Changement de page : glissé léger depuis le côté de l'onglet, puis les blocs arrivent un par un. */
+@keyframes pg-r{from{opacity:0;transform:translateX(26px)}to{opacity:1;transform:none}}
+@keyframes pg-l{from{opacity:0;transform:translateX(-26px)}to{opacity:1;transform:none}}
+@keyframes pg-up{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}
+@keyframes rise{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:none}}
+#view.pg-r{animation:pg-r .32s cubic-bezier(.2,.8,.2,1)}
+#view.pg-l{animation:pg-l .32s cubic-bezier(.2,.8,.2,1)}
+#view.pg-up{animation:pg-up .3s cubic-bezier(.2,.8,.2,1)}
+#view:is(.pg-r,.pg-l,.pg-up) .stack>*{animation:rise .42s cubic-bezier(.2,.8,.2,1) backwards}
+#view:is(.pg-r,.pg-l,.pg-up) .stack>:nth-child(2){animation-delay:.05s}
+#view:is(.pg-r,.pg-l,.pg-up) .stack>:nth-child(3){animation-delay:.1s}
+#view:is(.pg-r,.pg-l,.pg-up) .stack>:nth-child(4){animation-delay:.15s}
+#view:is(.pg-r,.pg-l,.pg-up) .stack>:nth-child(n+5){animation-delay:.2s}
+#view:is(.pg-r,.pg-l,.pg-up) .sky h1{animation:rise .4s cubic-bezier(.2,.8,.2,1) backwards}
+
+/* Au toucher : l'élément s'enfonce un peu puis revient. */
+.btn,.mini,.qrow,.planrow,.tile,.day,.src,.seg button,.libitem,.acct,.link,nav button,.setrow button{transition:transform .14s cubic-bezier(.3,.7,.4,1.4),background-color .2s,box-shadow .2s,color .2s,opacity .2s}
+:is(.btn,.mini,.qrow,.planrow,.tile,.src,.libitem,.acct):active{transform:scale(.965)}
+:is(.day,.seg button,nav button,.link):active{transform:scale(.9)}
+.btn:active,.mini:active{filter:brightness(1.15)}
+
+/* Onglet du bas qui devient actif : l'icône rebondit. */
+@keyframes nav-pop{0%{transform:scale(.7)}60%{transform:scale(1.18)}to{transform:none}}
+nav.pop button.on svg{animation:nav-pop .38s cubic-bezier(.2,.8,.2,1)}
+
+/* Quête cochée : la case se remplit, la ligne s'illumine et le gain d'XP monte. */
+@keyframes q-check{0%{transform:scale(.6)}55%{transform:scale(1.25)}to{transform:none}}
+@keyframes q-flash{0%{background-color:rgba(79,195,255,.22)}to{background-color:transparent}}
+@keyframes xp-up{0%{opacity:0;transform:translate(-50%,4px)}20%{opacity:1}to{opacity:0;transform:translate(-50%,-30px)}}
+.qrow{position:relative}
+.qrow.just .qbox{animation:q-check .4s cubic-bezier(.2,.8,.2,1)}
+.qrow.just{animation:q-flash .7s ease-out}
+.xp-float{position:absolute;right:8px;top:4px;transform:translateX(-50%);pointer-events:none;font-family:var(--font-display);font-weight:700;font-size:15px;color:var(--gold,#E0A400);text-shadow:0 0 10px rgba(255,213,74,.6);animation:xp-up 1s ease-out forwards}
+
+/* Messages du bas : ils montent au lieu d'apparaître d'un coup. */
+@keyframes toast-in{from{opacity:0;transform:translateY(16px) scale(.97)}to{opacity:1;transform:none}}
+.toast:not([hidden]){animation:toast-in .3s cubic-bezier(.2,.8,.2,1)}
+@keyframes fade-in{from{opacity:0}to{opacity:1}}
+#pop:not([hidden]){animation:fade-in .2s ease-out}
+
+@media (prefers-reduced-motion:reduce){
+  #view,#view *,nav button svg,.toast,#pop,.qrow,.qbox,.setrow{animation:none!important}
+  .xp-float{display:none}
+  :is(.btn,.mini,.qrow,.planrow,.tile,.src,.libitem,.acct,.day,.seg button,nav button,.link):active{transform:none}
+}
