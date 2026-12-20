@@ -1,5 +1,5 @@
 // Liaison HugTrack <-> Google Health API.
-// Routes : POST /start, GET /callback, POST /sync, POST /disconnect.
+// Routes : POST /start, GET /callback, POST /sync, POST /disconnect, POST /widget-token, GET /widget.
 // Secrets attendus : GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET (et APP_URL si le site change d'adresse).
 import { createClient } from "npm:@supabase/supabase-js@2";
 
@@ -20,7 +20,7 @@ const admin = createClient(SB_URL, SERVICE, { auth: { persistSession: false, aut
 
 const cors = {
   "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, x-widget-token",
   "Access-Control-Allow-Methods": "POST, GET, OPTIONS",
 };
 const json = (body: unknown, status = 200) =>
@@ -136,6 +136,26 @@ async function collect(access: string, todayStr: string) {
   };
 }
 
+// Lit les données Google Health d'un compte et met le cache à jour.
+async function syncUser(uid: string, today: string) {
+  const { data: link } = await admin.from("health_links").select("refresh_token").eq("user_id", uid).maybeSingle();
+  if (!link) return { connected: false as const };
+  const t = await tokenRequest({ refresh_token: link.refresh_token, grant_type: "refresh_token" });
+  if (!t.ok) {
+    if (t.body?.error === "invalid_grant") {
+      await admin.from("health_links").delete().eq("user_id", uid);
+      await admin.from("health_cache").delete().eq("user_id", uid);
+      return { connected: false as const, expired: true };
+    }
+    return { error: "google_token" as const };
+  }
+  const data = await collect(t.body.access_token, today);
+  await admin.from("health_cache").upsert({ user_id: uid, data, synced_at: new Date().toISOString() });
+  return { connected: true as const, data };
+}
+const dayOr = (v: unknown) => (typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : iso(new Date()));
+const sha = async (text: string) => b64url(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)));
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   const url = new URL(req.url);
@@ -156,6 +176,24 @@ Deno.serve(async (req) => {
       return back("ok");
     }
 
+    // Widget iPhone : identifié par sa clé personnelle, renvoie seulement le cœur et les pas.
+    if (route === "widget" && req.method === "GET") {
+      const token = req.headers.get("x-widget-token") ?? "";
+      if (token.length < 20) return json({ error: "unauthorized" }, 401);
+      const { data: row } = await admin.from("widget_tokens").select("user_id").eq("token_hash", await sha(token)).maybeSingle();
+      if (!row) return json({ error: "unauthorized" }, 401);
+      const { data: cache } = await admin.from("health_cache").select("data,synced_at").eq("user_id", row.user_id).maybeSingle();
+      let data = cache?.data ?? null, at = cache?.synced_at ?? null;
+      if (!cache || Date.now() - Date.parse(cache.synced_at) > 5 * 60 * 1000) {
+        const r = await syncUser(row.user_id, dayOr(url.searchParams.get("day")));
+        if ("connected" in r && !r.connected) return json({ connected: false });
+        if ("data" in r && r.data) { data = r.data; at = new Date().toISOString(); }
+      }
+      if (!data) return json({ connected: false });
+      const steps = Array.isArray(data.steps) && data.steps.length ? data.steps[data.steps.length - 1].count : null;
+      return json({ connected: true, bpm: data.hr?.now ?? null, steps, at });
+    }
+
     if (req.method !== "POST") return json({ error: "not_found" }, 404);
     const uid = await userId(req);
     if (!uid) return json({ error: "unauthorized" }, 401);
@@ -167,22 +205,15 @@ Deno.serve(async (req) => {
     }
 
     if (route === "sync") {
-      const { data: link } = await admin.from("health_links").select("refresh_token").eq("user_id", uid).maybeSingle();
-      if (!link) return json({ connected: false });
-      const t = await tokenRequest({ refresh_token: link.refresh_token, grant_type: "refresh_token" });
-      if (!t.ok) {
-        if (t.body?.error === "invalid_grant") {
-          await admin.from("health_links").delete().eq("user_id", uid);
-          await admin.from("health_cache").delete().eq("user_id", uid);
-          return json({ connected: false, expired: true });
-        }
-        return json({ error: "google_token" }, 502);
-      }
       const body = await req.json().catch(() => ({}));
-      const today = /^\d{4}-\d{2}-\d{2}$/.test(body?.today ?? "") ? body.today : iso(new Date());
-      const data = await collect(t.body.access_token, today);
-      await admin.from("health_cache").upsert({ user_id: uid, data, synced_at: new Date().toISOString() });
-      return json({ connected: true, data });
+      const r = await syncUser(uid, dayOr(body?.today));
+      return "error" in r ? json(r, 502) : json(r);
+    }
+
+    if (route === "widget-token") {
+      const token = b64url(crypto.getRandomValues(new Uint8Array(32)).buffer);
+      const { error } = await admin.from("widget_tokens").upsert({ user_id: uid, token_hash: await sha(token), created_at: new Date().toISOString() });
+      return error ? json({ error: "server" }, 500) : json({ token });
     }
 
     if (route === "disconnect") {

@@ -55,7 +55,7 @@ const LKEY = 'hugtrack-local-v1';
 let local = { chrono: { run: false, at: 0, acc: 0 } };
 try { Object.assign(local, JSON.parse(localStorage.getItem(LKEY) || '{}')); } catch (e) {}
 const saveLocal = () => { try { localStorage.setItem(LKEY, JSON.stringify(local)); } catch (e) {} };
-let selDay = wd(T), range = 30, showAll = false, connectMsg = false, acctMode = 'login', authMsg = null, authEmail = '', authBusy = false, rest = null, syncing = false, progEx = null, LIB = null;
+let selDay = wd(T), range = 30, showAll = false, connectMsg = false, acctMode = 'login', authMsg = null, authEmail = '', authBusy = false, rest = null, syncing = false, progEx = null, LIB = null, widgetCode = null;
 const progCache = {};
 
 /* ---------- Données ---------- */
@@ -481,6 +481,64 @@ function vProgres() {
   </div>`;
 }
 
+// Script du widget iPhone, à coller dans l'app Scriptable.
+const widgetScript = token => `// HugTrack : BPM et pas sur l'écran d'accueil
+const CLE = "${token}";
+const ADRESSE = "${HUGTRACK_CONFIG.url}/functions/v1/google-health/widget";
+
+const d = new Date();
+const jour = d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+let data = null;
+try {
+  const r = new Request(ADRESSE + "?day=" + jour);
+  r.headers = { "x-widget-token": CLE };
+  data = await r.loadJSON();
+} catch (e) {}
+
+const w = new ListWidget();
+w.backgroundColor = Color.dynamic(new Color("#FFFFFF"), new Color("#132639"));
+w.setPadding(14, 14, 14, 14);
+const titre = w.addText("HUGTRACK");
+titre.font = Font.semiboldSystemFont(11);
+titre.textColor = Color.dynamic(new Color("#1B79BD"), new Color("#82CBF7"));
+w.addSpacer();
+
+function ligne(symbole, valeur, unite, couleur) {
+  const s = w.addStack();
+  s.centerAlignContent();
+  const img = s.addImage(SFSymbol.named(symbole).image);
+  img.imageSize = new Size(16, 16);
+  img.tintColor = couleur;
+  s.addSpacer(6);
+  const v = s.addText(String(valeur));
+  v.font = Font.boldRoundedSystemFont(28);
+  v.textColor = Color.dynamic(new Color("#12314A"), new Color("#E9F2FA"));
+  s.addSpacer(4);
+  const u = s.addText(unite);
+  u.font = Font.mediumSystemFont(12);
+  u.textColor = Color.gray();
+}
+
+if (data && data.connected) {
+  ligne("heart.fill", data.bpm == null ? "–" : data.bpm, "bpm", new Color("#C3272B"));
+  w.addSpacer(6);
+  ligne("figure.walk", data.steps == null ? "–" : data.steps.toLocaleString("fr-FR"), "pas", new Color("#1B79BD"));
+} else {
+  const m = w.addText(data && data.connected === false ? "Relie Google Health dans HugTrack" : "Connexion impossible");
+  m.font = Font.systemFont(12);
+  m.textColor = Color.gray();
+}
+
+w.refreshAfterDate = new Date(Date.now() + 15 * 60 * 1000);
+if (config.runsInWidget) Script.setWidget(w); else await w.presentSmall();
+Script.complete();
+`;
+async function makeWidget() {
+  let res; try { res = await sb.functions.invoke('google-health/widget-token', { method: 'POST' }); } catch (e) { res = { error: e }; }
+  if (res.error || !res.data?.token) return toast('Impossible de créer le widget pour le moment. Réessaie.');
+  widgetCode = widgetScript(res.data.token); render(true);
+}
+
 function vCompte() {
   const p = db.profile;
   return header('Mon compte', esc(user.email)) + `<div class="stack">
@@ -495,6 +553,15 @@ function vCompte() {
     <section class="card">
       <div class="card-head"><span class="label">Ce que le compte garde</span></div>
       <ul class="checks"><li>Toutes tes pesées, avec la courbe et le tableau.</li><li>Ton programme, tes séries cochées et la durée de chaque séance.</li><li>La liaison avec Google Health, sans la refaire sur chaque appareil.</li><li>Les mêmes données sur ton iPhone et ton ordinateur.</li></ul>
+    </section>
+    <section class="card">
+      <div class="card-head"><span class="label">Widget iPhone</span></div>
+      <p class="small muted" style="margin-bottom:12px">Tes BPM et tes pas sur l'écran d'accueil, avec l'app gratuite Scriptable. Il faut que Google Health soit relié.</p>
+      ${widgetCode ? `<ol class="steps"><li>Installe Scriptable depuis l'App Store.</li><li>Dans Scriptable, touche +, puis colle le code.</li><li>Sur l'écran d'accueil, ajoute un widget Scriptable et choisis ce script.</li></ol>
+      <textarea class="code" id="widget-code" rows="7" readonly aria-label="Code du widget">${esc(widgetCode)}</textarea>
+      <button class="btn primary" style="margin-top:10px" data-act="widget-copy">Copier le code</button>
+      <p class="small muted" style="margin-top:10px">Ce code contient ta clé personnelle : ne le partage pas. En générer un nouveau désactive l'ancien.</p>`
+      : '<button class="btn ghost" data-act="widget">Générer le code du widget</button>'}
     </section>
     <button class="btn ghost" data-act="signout">Me déconnecter</button>
   </div>`;
@@ -559,6 +626,8 @@ document.addEventListener('click', e => {
   if (act === 'acct-mode') { acctMode = a.dataset.v; authMsg = null; return render(true); }
   if (act === 'signout') { sb.auth.signOut(); return; }
   if (act === 'reload') return load();
+  if (act === 'widget') return makeWidget();
+  if (act === 'widget-copy') { const ta = document.getElementById('widget-code'); navigator.clipboard.writeText(ta.value).then(() => toast('Code copié.'), () => { ta.focus(); ta.select(); toast('Sélectionne le code puis copie-le.'); }); return; }
   if (act === 'connect') return connectHealth();
   if (act === 'gh-sync') return syncHealth(true);
   if (act === 'gh-off') { if (confirm('Délier Google Health ? Les données de santé affichées seront retirées de HugTrack.')) disconnectHealth(); return; }
@@ -642,6 +711,6 @@ sb.auth.onAuthStateChange((ev, session) => setTimeout(() => {
   booting = false; user = u;
   if (same && !first) return;
   if (user) { const h = location.hash.slice(1); current = ROUTES.includes(h) ? h : 'accueil'; load(); }
-  else { db = null; current = 'accueil'; rest = null; render(false); }
+  else { db = null; current = 'accueil'; rest = null; widgetCode = null; render(false); }
 }, 0));
 setInterval(tick, 250);

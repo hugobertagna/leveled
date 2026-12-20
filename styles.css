@@ -239,3 +239,7 @@ main{overflow-x:hidden;overscroll-behavior:contain;touch-action:pan-y}
 button,a,input,select,label{touch-action:manipulation}
 .scroll{touch-action:pan-x pan-y}
 button{-webkit-tap-highlight-color:transparent}
+
+/* Widget */
+.code{display:block;width:100%;border:2px solid var(--line);border-radius:12px;background:var(--cloud);color:var(--ink);font:12px/1.4 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;padding:10px;resize:none;white-space:pre;overflow:auto;touch-action:pan-x pan-y}
+.steps{margin:0 0 12px;padding-left:20px;font-size:14px;display:flex;flex-direction:column;gap:6px}
