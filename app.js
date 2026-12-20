@@ -666,10 +666,6 @@ function vAuth() {
       </form>
       ${authMsg ? `<p class="note${authMsg.err ? ' err' : ''}" style="margin-top:12px">${esc(authMsg.t)}</p>` : ''}
     </section>
-    <section class="card">
-      <div class="card-head"><span class="label">Avec ton compte</span></div>
-      <ul class="checks"><li>Tes pesées, ta courbe et le tableau des écarts.</li><li>Ton programme de musculation, tes séries et ton chrono.</li><li>Les mêmes données sur tous tes appareils.</li></ul>
-    </section>
   </div>`;
 }
 function authError(e) {

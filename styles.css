@@ -370,3 +370,21 @@ button{-webkit-tap-highlight-color:transparent}
 [data-skin="system"] .sn{background:rgba(47,140,255,.3);color:#fff}
 [data-skin="system"] .libitem{background:rgba(4,12,34,.7);border:1px solid var(--line)}
 [data-skin="system"] .cal .dot.today{box-shadow:0 0 0 2px var(--frame),0 0 12px var(--glow)}
+
+/* V2, retouches : fonds unis (sans points), palette bleue resserrée, plus de nom en tête, barre du bas épurée */
+[data-skin="system"] .app{background:radial-gradient(120% 55% at 50% 0%,rgba(30,90,220,.22),transparent 70%),var(--cloud)}
+[data-skin="system"] .card,[data-skin="system"] .pop-win{background:linear-gradient(180deg,rgba(13,32,74,.9),rgba(6,14,38,.94))}
+[data-skin="system"] .sky .brand{display:none}
+[data-skin="system"] .sky h1{margin-top:4px}
+:root[data-skin="system"]{--good:#8FD8FF;--good-soft:rgba(47,140,255,.22);--ember-soft:rgba(255,74,61,.16)}
+[data-skin="system"] .rank-badge{--rk:#6F9BD0}
+[data-skin="system"] .rank-badge[data-r="E"]{--rk:#5FA8F0}[data-skin="system"] .rank-badge[data-r="D"]{--rk:#4DB2FF}[data-skin="system"] .rank-badge[data-r="C"]{--rk:#7CC8FF}
+[data-skin="system"] .rank-badge[data-r="B"]{--rk:#A8DCFF}[data-skin="system"] .rank-badge[data-r="A"]{--rk:#D6EEFF}
+[data-skin="system"] .rank-badge[data-r="S"],[data-skin="system"] .rank-badge[data-r="SS"],[data-skin="system"] .rank-badge[data-r="SSS"]{--rk:#FFFFFF}
+[data-skin="system"] nav{margin:0 12px calc(10px + env(safe-area-inset-bottom));padding:6px;gap:2px;border:1px solid rgba(150,200,255,.22);border-radius:24px;background:rgba(8,20,50,.72);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);box-shadow:0 10px 30px rgba(0,0,0,.5)}
+[data-skin="system"] nav button{position:relative;border:0;border-radius:18px;background:none;text-transform:none;letter-spacing:0;font-size:10.5px;color:var(--ink-soft);transition:color .2s,background .2s}
+[data-skin="system"] nav button.on{background:rgba(47,140,255,.16);border:0;color:#fff;box-shadow:none;text-shadow:none}
+[data-skin="system"] nav button.on svg{filter:drop-shadow(0 0 6px var(--beam))}
+[data-skin="system"] nav button.on::after{content:"";position:absolute;bottom:3px;left:50%;width:16px;height:2px;margin-left:-8px;border-radius:2px;background:#BFE7FF;box-shadow:0 0 8px var(--beam)}
+[data-skin="system"] #rest{margin:0 12px 8px;border-width:1px;border-radius:16px}
+[data-skin="system"] .toast{bottom:calc(100px + env(safe-area-inset-bottom))}
