@@ -54,6 +54,15 @@ let user = null, db = null, booting = true, loadErr = false;
 const LKEY = 'hugtrack-local-v1';
 let local = { chrono: { run: false, at: 0, acc: 0 } };
 try { Object.assign(local, JSON.parse(localStorage.getItem(LKEY) || '{}')); } catch (e) {}
+// Habillage : « v1 » (ciel) ou « v2 » (Système, avec les rangs). ?skin=v2 dans l'adresse le change aussi.
+{ const q = new URLSearchParams(location.search).get('skin'); if (q === 'v1' || q === 'v2') { local.skin = q; try { localStorage.setItem(LKEY, JSON.stringify(local)); } catch (e) {} } }
+const V2 = () => local.skin === 'v2';
+function applySkin() {
+  const r = document.documentElement;
+  if (V2()) { r.dataset.skin = 'system'; r.dataset.theme = 'dark'; } else { delete r.dataset.skin; delete r.dataset.theme; }
+  document.querySelectorAll('meta[name="theme-color"]').forEach(m => { m.dataset.base ??= m.content; m.content = V2() ? '#040913' : m.dataset.base; });
+}
+applySkin();
 const saveLocal = () => { try { localStorage.setItem(LKEY, JSON.stringify(local)); } catch (e) {} };
 let selDay = wd(T), range = 30, showAll = false, connectMsg = false, acctMode = 'login', authMsg = null, authEmail = '', authBusy = false, rest = null, syncing = false, progEx = null, LIB = null, widgetCode = null;
 const progCache = {};
@@ -61,6 +70,18 @@ const progCache = {};
 /* ---------- Données ---------- */
 let toastTimer;
 function toast(msg) { const t = document.getElementById('toast'); t.textContent = msg; t.hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => t.hidden = true, 4500); }
+// Fenêtre de notification au centre de l'écran. actions : [texte, rubrique à ouvrir ou '', bouton principal ?]
+let popTimer;
+function closePop() { const el = document.getElementById('pop'); clearTimeout(popTimer); el.hidden = true; el.innerHTML = ''; }
+function pop({ title = 'Notification', html, actions = [['OK', '', true]], auto = 0 }) {
+  const el = document.getElementById('pop');
+  el.innerHTML = `<div class="pop-win" role="alertdialog" aria-labelledby="pop-t" aria-describedby="pop-m">
+    <div class="pop-head"><span class="pop-ico" aria-hidden="true">!</span><span class="pop-title" id="pop-t">${title}</span></div>
+    <p class="pop-msg" id="pop-m">${html}</p>
+    <div class="pop-actions">${actions.map(a => `<button class="btn ${a[2] ? 'primary' : 'ghost'}" data-act="pop-close" data-to="${a[1] || ''}">${a[0]}</button>`).join('')}</div>
+  </div>`;
+  el.hidden = false; clearTimeout(popTimer); if (auto) popTimer = setTimeout(closePop, auto);
+}
 const failed = error => { if (error) { console.error(error); toast("Enregistrement impossible. Vérifie ta connexion et réessaie."); } };
 
 async function fetchAll(make) {
@@ -81,7 +102,7 @@ async function load() {
     sb.from('workouts').select('day,done,duration_s,sets').eq('user_id', uid),
     sb.from('health_cache').select('data,synced_at').eq('user_id', uid).maybeSingle(),
     fetchAll(() => sb.from('set_logs').select('day,exercise,set_no,kg,reps').eq('user_id', uid).gte('day', iso(day(-120))).order('day').order('exercise').order('set_no')),
-    sb.from('exercise_stats').select('exercise,sets,last_day').eq('user_id', uid)
+    sb.from('exercise_stats').select('exercise,sets,last_day,max_kg,first_kg').eq('user_id', uid)
   ]);
   if (!user || user.id !== uid) return;
   let profile = p.data, err = p.error || w.error || s.error || lg.error || stt.error;
@@ -96,7 +117,7 @@ async function load() {
     workouts: Object.fromEntries(s.data.map(r => [r.day, { done: r.done, duration_s: r.duration_s, sets: r.sets || {} }])),
     health: hc.data || null,
     logs: {},
-    stats: Object.fromEntries(stt.data.map(r => [r.exercise, { sets: r.sets, last_day: r.last_day }]))
+    stats: Object.fromEntries(stt.data.map(r => [r.exercise, { sets: r.sets, last_day: r.last_day, max_kg: +r.max_kg || 0, first_kg: +r.first_kg || 0 }]))
   };
   for (const r of lg.data) ((db.logs[r.day] ??= {})[r.exercise] ??= []).push({ kg: +r.kg, reps: +r.reps });
   for (const k in progCache) delete progCache[k];
@@ -104,6 +125,11 @@ async function load() {
   if (gh) { history.replaceState(null, '', location.pathname + '#sante'); current = 'sante'; }
   render(false);
   if (gh) toast(gh === 'ok' ? 'Google Health est relié.' : gh === 'refus' ? 'Liaison Google Health annulée.' : 'La liaison Google Health a échoué. Réessaie.');
+  const td = iso(new Date());
+  if (local.lastOpen !== td) {
+    local.lastOpen = td; saveLocal();
+    if (db.weights[td] == null && !gh) pop({ html: "C'est <b>l'heure de la pesée</b>.<br>Tu n'as pas encore noté ton poids aujourd'hui.", actions: [['Me peser', 'poids', true], ['Plus tard', '']] });
+  }
   if (db.health && Date.now() - Date.parse(db.health.synced_at) > 10 * 60 * 1000) syncHealth(false);
 }
 async function syncHealth(manual) {
@@ -223,7 +249,10 @@ function tick() {
   const left = Math.ceil((rest.end - Date.now()) / 1000);
   if (left <= 0) {
     if (Date.now() - rest.end > 5000) { rest = null; r.hidden = true; r.dataset.mode = ''; return; }
-    if (r.dataset.mode !== 'end') { r.dataset.mode = 'end'; r.innerHTML = '<span class="time">Repos terminé</span><span style="flex:1"></span><button data-act="rest-skip">OK</button>'; }
+    if (r.dataset.mode !== 'end') {
+      r.dataset.mode = 'end'; r.innerHTML = '<span class="time">Repos terminé</span><span style="flex:1"></span><button data-act="rest-skip">OK</button>';
+      pop({ html: 'Repos terminé.<br><b>Nouvelle série</b> : à toi de jouer.', actions: [["C'est parti", '', true]], auto: 8000 });
+    }
   } else {
     if (r.dataset.mode !== 'run') { r.dataset.mode = 'run'; r.innerHTML = '<span class="small">Repos</span><span class="time" id="rest-t"></span><span class="bar"><i id="rest-b"></i></span><button data-act="rest-skip">Passer</button>'; }
     document.getElementById('rest-t').textContent = mmss(left);
@@ -237,6 +266,57 @@ function chronoBox() {
     <div class="ctl"><button class="mini primary" data-act="chrono">${run ? 'Pause' : sec > 0 ? 'Reprendre' : 'Démarrer'}</button><button class="mini ghost" data-act="chrono-reset">Remettre à zéro</button></div></div>
     <div class="row between" style="margin-bottom:4px"><span class="small muted">Repos après chaque série</span>
     <div class="seg" role="group" aria-label="Durée du repos">${[[60, '1 min'], [90, '1 min 30'], [120, '2 min']].map(([v, l]) => `<button class="${db.profile.rest_dur === v ? 'on' : ''}" data-act="restdur" data-v="${v}">${l}</button>`).join('')}</div></div>`;
+}
+
+/* ---------- Rangs (V2) : des points gagnés avec la régularité et la progression ---------- */
+const RANKS = [['F', 0], ['E', 500], ['D', 1500], ['C', 3500], ['B', 7000], ['A', 12000], ['S', 20000], ['SS', 32000], ['SSS', 50000]];
+const XP = { seance: 100, serie: 5, pesee: 10, charge: 25, poids: 150 };
+function rankInfo() {
+  const st = Object.values(db.stats), s = series(), goal = db.profile.goal_kg == null ? null : +db.profile.goal_kg;
+  const seances = Object.values(db.workouts).filter(w => w.done).length;
+  const sets = st.reduce((a, x) => a + x.sets, 0);
+  const charge = st.reduce((a, x) => a + Math.max(0, x.max_kg - x.first_kg), 0);
+  let kilos = 0;
+  if (goal != null && s.length > 1) { const start = s[0].v, cur = s[s.length - 1].v, dir = Math.sign(goal - start); kilos = Math.max(0, Math.min((cur - start) * dir, Math.abs(goal - start))); }
+  const parts = [
+    ['Séances validées', seances, XP.seance, int(seances)],
+    ['Séries validées', sets, XP.serie, int(sets)],
+    ['Pesées', s.length, XP.pesee, int(s.length)],
+    ['Kilos gagnés sur tes charges', charge, XP.charge, fmtKg(charge) + ' kg'],
+    ['Kilos vers ton objectif de poids', kilos, XP.poids, fmtKg(Math.round(kilos * 10) / 10) + ' kg']
+  ].map(([nom, n, u, txt]) => ({ nom, u, txt, pts: Math.round(n * u) }));
+  const total = parts.reduce((a, p) => a + p.pts, 0);
+  let i = 0; while (i < RANKS.length - 1 && total >= RANKS[i + 1][1]) i++;
+  const cur = RANKS[i], nxt = RANKS[i + 1] || null;
+  return { parts, total, i, rank: cur[0], next: nxt && nxt[0], left: nxt ? nxt[1] - total : 0, pct: nxt ? Math.round((total - cur[1]) / (nxt[1] - cur[1]) * 100) : 100, from: cur[1], to: nxt ? nxt[1] : null };
+}
+function rankCard() {
+  const r = rankInfo();
+  if (local.rank != null && r.i > local.rank) setTimeout(() => pop({ title: 'Nouveau rang', html: `Tu passes au <b>rang ${r.rank}</b>.<br>${int(r.total)} XP gagnés jusqu'ici.`, actions: [['Continuer', '', true]] }), 300);
+  if (local.rank !== r.i) { local.rank = r.i; saveLocal(); }
+  return `<section class="card rank">
+      <div class="card-head"><span class="label">Statut</span><button class="link" data-go="progres">Détail</button></div>
+      <div class="rank-row">
+        <div class="rank-badge" data-r="${r.rank}" aria-label="Rang ${r.rank}"><span>${r.rank}</span></div>
+        <div><div class="rank-name">Rang ${r.rank}</div><div class="big rank-xp">${int(r.total)}<small>XP</small></div></div>
+      </div>
+      <div class="gauge" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${r.pct}" aria-label="Progression vers le rang suivant"><i style="width:${r.pct}%"></i></div>
+      <div class="gauge-ends"><span>${r.rank} · ${int(r.from)}</span><span>${r.next ? r.next + ' · ' + int(r.to) : 'Rang maximal'}</span></div>
+      <p class="small muted" style="margin-top:8px">${r.next ? `Encore ${int(r.left)} XP avant le rang ${r.next}.` : 'Tu as atteint le rang le plus élevé.'}</p>
+    </section>`;
+}
+function rankDetail() {
+  const r = rankInfo();
+  return `<section class="card rank">
+      <div class="card-head"><span class="label">Échelle des rangs</span><span class="small muted">${int(r.total)} XP</span></div>
+      <div class="ladder">${RANKS.map((x, j) => `<div class="${j < r.i ? 'ok' : j === r.i ? 'on' : ''}"><b>${x[0]}</b><span>${x[1] >= 1000 ? (x[1] / 1000).toLocaleString('fr-FR') + 'k' : x[1]}</span></div>`).join('')}</div>
+      <div class="gauge" style="margin-top:14px"><i style="width:${r.pct}%"></i></div>
+      <p class="small muted" style="margin-top:8px">${r.next ? `Rang ${r.rank}. Encore ${int(r.left)} XP avant le rang ${r.next}.` : 'Rang maximal atteint.'}</p>
+    </section>
+    <section class="card">
+      <div class="card-head"><span class="label">D'où viennent tes points</span></div>
+      ${r.parts.map(p => `<div class="row between xp-line"><span><b>${p.nom}</b><span class="small muted">${p.txt} × ${p.u} XP</span></span><span class="xp-val">${int(p.pts)}</span></div>`).join('')}
+    </section>`;
 }
 
 /* ---------- Graphiques ---------- */
@@ -295,6 +375,7 @@ const h2 = t => `<h2 style="font-family:var(--font-display);font-size:22px;line-
 
 /* ---------- Vues ---------- */
 function vAccueil() {
+  const statut = V2() ? rankCard() : '';
   const s = series(), last = s[s.length - 1], prev = s[s.length - 2], first = s[0], goal = db.profile.goal_kg == null ? null : +db.profile.goal_kg;
   const w = workout(wd(T)), done = status(T) === 'done';
   let next = null; for (let i = 1; i < 8 && !next; i++) { const d = day(i); if (workout(wd(d))) next = d; }
@@ -310,7 +391,7 @@ function vAccueil() {
       <div class="row between small muted" style="margin-top:8px"><span>${s.length > 1 ? `${delta(last.v - first.v).t} kg depuis le ${dShort(fromIso(first.d))}` : ''}</span>${goal != null ? `<span>Objectif ${kg(goal)} kg</span>` : '<button class="link" data-go="compte">Définir un objectif</button>'}</div>`;
   }
   const prenom = db.profile.prenom ? ' ' + esc(db.profile.prenom) : '', H = health(), stp = H?.steps ? H.steps[H.steps.length - 1].v : null, hasProg = Object.keys(db.profile.program || {}).some(x => workout(x));
-  return header('Bonjour' + prenom, cap(dLong(T))) + `<div class="stack">
+  return header('Bonjour' + prenom, cap(dLong(T))) + `<div class="stack">${statut}
     <section class="card">
       <div class="card-head"><span class="label">Poids</span>${last ? '<button class="link" data-go="poids">Détail</button>' : ''}</div>
       ${poids}
@@ -455,8 +536,8 @@ function loadProg(name) {
     .then(r => { progCache[name] = r.error ? 'error' : r.data; if (current === 'progres') render(true); });
 }
 function vProgres() {
-  const names = Object.keys(db.stats).sort((a, b) => a.localeCompare(b, 'fr'));
-  if (!names.length) return header('Progrès', 'Ta progression, exercice par exercice') + `<div class="stack"><section class="card">${h2('Rien à afficher pour l\'instant')}<p class="muted small" style="margin:4px 0 14px">Valide tes séries dans Séances : chaque charge et chaque répétition est enregistrée, et ta progression apparaît ici.</p><button class="btn primary" data-go="seances">Aller à ma séance</button></section></div>`;
+  const names = Object.keys(db.stats).sort((a, b) => a.localeCompare(b, 'fr')), rangs = V2() ? rankDetail() : '';
+  if (!names.length) return header('Progrès', 'Ta progression, exercice par exercice') + `<div class="stack">${rangs}<section class="card">${h2('Rien à afficher pour l\'instant')}<p class="muted small" style="margin:4px 0 14px">Valide tes séries dans Séances : chaque charge et chaque répétition est enregistrée, et ta progression apparaît ici.</p><button class="btn primary" data-go="seances">Aller à ma séance</button></section></div>`;
   if (!progEx || !db.stats[progEx]) progEx = [...names].sort((a, b) => db.stats[a].last_day < db.stats[b].last_day ? 1 : -1)[0];
   const rows = progCache[progEx]; if (!rows) loadProg(progEx);
   let body;
@@ -473,7 +554,7 @@ function vProgres() {
       <div class="label" style="margin:14px 0 4px">Dernières séances</div>
       ${ses.slice(-5).reverse().map(x => `<div class="row between" style="padding:8px 0;border-top:1px solid var(--line);flex-wrap:nowrap;align-items:baseline"><span class="small muted" style="white-space:nowrap">${dShort(fromIso(x.d))}</span><span class="small" style="text-align:right">${x.sets.map(setTxt).join(' · ')}</span></div>`).join('')}`;
   }
-  return header('Progrès', 'Ta progression, exercice par exercice') + `<div class="stack">
+  return header('Progrès', 'Ta progression, exercice par exercice') + `<div class="stack">${rangs}
     <section class="card">
       <label class="field">Exercice<select id="prog-ex">${names.map(n => `<option value="${esc(n)}"${n === progEx ? ' selected' : ''}>${esc(n)}</option>`).join('')}</select></label>
     </section>
@@ -555,6 +636,11 @@ function vCompte() {
       <ul class="checks"><li>Toutes tes pesées, avec la courbe et le tableau.</li><li>Ton programme, tes séries cochées et la durée de chaque séance.</li><li>La liaison avec Google Health, sans la refaire sur chaque appareil.</li><li>Les mêmes données sur ton iPhone et ton ordinateur.</li></ul>
     </section>
     <section class="card">
+      <div class="card-head"><span class="label">Apparence</span></div>
+      <div class="seg" role="group" aria-label="Apparence"><button type="button" data-act="skin" data-v="v1" class="${V2() ? '' : 'on'}">Ciel (V1)</button><button type="button" data-act="skin" data-v="v2" class="${V2() ? 'on' : ''}">Système (V2)</button></div>
+      <p class="small muted" style="margin-top:10px">La V2 ajoute les rangs de F à SSS et les points de progression. Tes données sont les mêmes dans les deux.</p>
+    </section>
+    <section class="card">
       <div class="card-head"><span class="label">Widget iPhone</span></div>
       <p class="small muted" style="margin-bottom:12px">Tes BPM et tes pas sur l'écran d'accueil, avec l'app gratuite Scriptable. Il faut que Google Health soit relié.</p>
       ${widgetCode ? `<ol class="steps"><li>Installe Scriptable depuis l'App Store.</li><li>Dans Scriptable, touche +, puis colle le code.</li><li>Sur l'écran d'accueil, ajoute un widget Scriptable et choisis ce script.</li></ol>
@@ -619,14 +705,17 @@ function go(name) { current = name; try { if (location.hash.slice(1) !== name) h
 addEventListener('hashchange', () => { const h = location.hash.slice(1); if (ROUTES.includes(h) && h !== current) { current = h; render(false); } });
 
 document.addEventListener('click', e => {
+  if (e.target.id === 'pop') return closePop();
+  const pc = e.target.closest('[data-act="pop-close"]'); if (pc) { const to = pc.dataset.to; closePop(); if (to) go(to); return; }
   const g = e.target.closest('[data-go]'); if (g) return go(g.dataset.go);
   const a = e.target.closest('[data-act]'); if (!a) return;
   const act = a.dataset.act;
-  if (act === 'rest-skip') { rest = null; cancelBeep(); return tick(); }
+  if (act === 'rest-skip') { rest = null; cancelBeep(); closePop(); return tick(); }
   if (act === 'acct-mode') { acctMode = a.dataset.v; authMsg = null; return render(true); }
   if (act === 'signout') { sb.auth.signOut(); return; }
   if (act === 'reload') return load();
   if (act === 'widget') return makeWidget();
+  if (act === 'skin') { local.skin = a.dataset.v; saveLocal(); applySkin(); return render(true); }
   if (act === 'widget-copy') { const ta = document.getElementById('widget-code'); navigator.clipboard.writeText(ta.value).then(() => toast('Code copié.'), () => { ta.focus(); ta.select(); toast('Sélectionne le code puis copie-le.'); }); return; }
   if (act === 'connect') return connectHealth();
   if (act === 'gh-sync') return syncHealth(true);
