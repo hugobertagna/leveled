@@ -1,4 +1,4 @@
-# HugTrack
+# Loveld
 
 Application web mobile de suivi de poids et de musculation.
 
@@ -17,7 +17,7 @@ Puis ouvrir http://localhost:4173.
 
 ## Mise en ligne
 
-GitHub Pages, depuis la branche `main` : https://hugobertagna.github.io/hugtrack/
+GitHub Pages, depuis la branche `main` : https://hugobertagna.github.io/loveld/
 
 Dans Supabase (Authentication, URL Configuration), l'adresse du site doit être cette URL pour que le lien de confirmation par e-mail ramène sur l'application.
 

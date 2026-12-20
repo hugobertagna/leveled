@@ -1,15 +1,16 @@
 {
-  "name": "HugTrack",
-  "short_name": "HugTrack",
+  "name": "Loveld",
+  "short_name": "Loveld",
   "description": "Suivi de poids et de musculation.",
   "lang": "fr",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
-  "background_color": "#F3F8FC",
-  "theme_color": "#63BDF2",
+  "background_color": "#050C22",
+  "theme_color": "#0A1838",
   "icons": [
-    { "src": "icons/icon-180.png", "sizes": "180x180", "type": "image/png" },
-    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+    { "src": "icons/icon-180.png?v=2", "sizes": "180x180", "type": "image/png" },
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icons/icon-512.png?v=2", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
   ]
 }

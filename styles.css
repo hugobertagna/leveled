@@ -433,3 +433,7 @@ button{-webkit-tap-highlight-color:transparent}
 [data-skin="system"] .ladder div{border:0;border-radius:10px;background:rgba(2,8,24,.45)}
 [data-skin="system"] .ladder .ok{background:rgba(47,140,255,.16)}
 [data-skin="system"] .ladder .on{background:rgba(47,140,255,.45);box-shadow:0 0 16px var(--glow)}
+
+/* Logo sur l'écran de connexion */
+.sky .logo{display:block;width:72px;height:72px;border-radius:18px;margin-bottom:12px;box-shadow:0 8px 24px rgba(10,24,56,.35)}
+[data-skin="system"] .sky .logo{margin:0 auto 12px;box-shadow:0 0 30px rgba(47,140,255,.5)}
