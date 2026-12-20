@@ -231,3 +231,11 @@ nav button{font-size:10.5px}
 
 /* Les cartes passent au-dessus du bas de l'en-tête (sinon la première est rognée). */
 .stack{position:relative;z-index:1}
+
+/* Mobile : l'écran ne bouge pas latéralement, ne rebondit pas et ne zoome pas au double appui. */
+html,body{position:fixed;inset:0;width:100%;overflow:hidden;overscroll-behavior:none;touch-action:manipulation;-webkit-text-size-adjust:100%}
+.app{width:100%;overflow:hidden}
+main{overflow-x:hidden;overscroll-behavior:contain;touch-action:pan-y}
+button,a,input,select,label{touch-action:manipulation}
+.scroll{touch-action:pan-x pan-y}
+button{-webkit-tap-highlight-color:transparent}
