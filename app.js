@@ -672,7 +672,7 @@ function vCompte() {
 
 function vAuth() {
   const login = acctMode === 'login';
-  return header('Leveled', 'Progresse, séance après séance', true).replace('<h1>Leveled</h1>', '<h1 class="wm"><img class="wm-dark" src="icons/wordmark-dark.jpg" alt="Leveled" width="900" height="399"><img class="wm-light" src="icons/wordmark-light.png" alt="Leveled" width="900" height="380"></h1>') + `<div class="stack">
+  return header('Leveled', '', true).replace('<p class="sub"></p>', '').replace('<h1>Leveled</h1>', '<h1 class="wm"><img class="wm-dark" src="icons/wordmark-dark.jpg" alt="Leveled" width="900" height="399"><img class="wm-light" src="icons/wordmark-light.png" alt="Leveled" width="900" height="380"></h1>') + `<div class="stack">
     <section class="card">
       <div class="seg" role="group" aria-label="Type d'accès" style="margin-bottom:12px">${[['login', 'Connexion'], ['signup', 'Créer un compte']].map(([v, l]) => `<button class="${acctMode === v ? 'on' : ''}" data-act="acct-mode" data-v="${v}">${l}</button>`).join('')}</div>
       <form class="form-col" id="form-auth">
