@@ -20,3 +20,7 @@ Puis ouvrir http://localhost:4173.
 GitHub Pages, depuis la branche `main` : https://hugobertagna.github.io/hugtrack/
 
 Dans Supabase (Authentication, URL Configuration), l'adresse du site doit être cette URL pour que le lien de confirmation par e-mail ramène sur l'application.
+
+## Données tierces
+
+`data/exercises.json` est dérivé de [free-exercise-db](https://github.com/yuhonas/free-exercise-db) (domaine public, Unlicense) : noms, muscle principal et matériel, sans les images.

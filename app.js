@@ -26,6 +26,7 @@ const ICON = {
   heart: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.5A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/></svg>',
   heartS: '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.5A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/></svg>',
   steps: '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><ellipse cx="8" cy="9" rx="3" ry="5"/><rect x="5.5" y="16" width="5" height="4" rx="2"/><ellipse cx="16.5" cy="7" rx="2.6" ry="4.5"/><rect x="14.3" y="13" width="4.4" height="3.6" rx="1.8"/></svg>',
+  trend: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17l6-6 4 4 8-8M15 7h6v6"/></svg>',
   user: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="8" r="4"/><path d="M4 20c1.5-3.5 4.5-5 8-5s6.500 1.500 8 5"/></svg>',
   moon: '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M20 14.5A8 8 0 0 1 9.5 4 8 8 0 1 0 20 14.5z"/></svg>'
 };
@@ -88,24 +89,36 @@ const LKEY = 'hugtrack-local-v1';
 let local = { chrono: { run: false, at: 0, acc: 0 } };
 try { Object.assign(local, JSON.parse(localStorage.getItem(LKEY) || '{}')); } catch (e) {}
 const saveLocal = () => { try { localStorage.setItem(LKEY, JSON.stringify(local)); } catch (e) {} };
-let selDay = wd(T), range = 30, showAll = false, connectMsg = false, acctMode = 'login', authMsg = null, authEmail = '', authBusy = false, rest = null, syncing = false;
+let selDay = wd(T), range = 30, showAll = false, connectMsg = false, acctMode = 'login', authMsg = null, authEmail = '', authBusy = false, rest = null, syncing = false, progEx = null, LIB = null;
+const progCache = {};
 
 /* ---------- Données ---------- */
 let toastTimer;
 function toast(msg) { const t = document.getElementById('toast'); t.textContent = msg; t.hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => t.hidden = true, 4500); }
 const failed = error => { if (error) { console.error(error); toast("Enregistrement impossible. Vérifie ta connexion et réessaie."); } };
 
+async function fetchAll(make) {
+  const out = [];
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await make().range(from, from + 999);
+    if (error) return { error };
+    out.push(...data);
+    if (data.length < 1000) return { data: out };
+  }
+}
 async function load() {
   db = null; loadErr = false; render(false);
   const uid = user.id;
-  const [p, w, s, hc] = await Promise.all([
+  const [p, w, s, hc, lg, stt] = await Promise.all([
     sb.from('profiles').select('*').eq('user_id', uid).maybeSingle(),
     sb.from('weights').select('day,kg').eq('user_id', uid).order('day'),
     sb.from('workouts').select('day,done,duration_s,sets').eq('user_id', uid),
-    sb.from('health_cache').select('data,synced_at').eq('user_id', uid).maybeSingle()
+    sb.from('health_cache').select('data,synced_at').eq('user_id', uid).maybeSingle(),
+    fetchAll(() => sb.from('set_logs').select('day,exercise,set_no,kg,reps').eq('user_id', uid).gte('day', iso(day(-120))).order('day').order('exercise').order('set_no')),
+    sb.from('exercise_stats').select('exercise,sets,last_day').eq('user_id', uid)
   ]);
   if (!user || user.id !== uid) return;
-  let profile = p.data, err = p.error || w.error || s.error;
+  let profile = p.data, err = p.error || w.error || s.error || lg.error || stt.error;
   if (!err && !profile) {
     const ins = await sb.from('profiles').insert({ user_id: uid, prenom: user.user_metadata?.prenom || null, program: DEFAULT_PROG }).select().single();
     profile = ins.data; err = ins.error;
@@ -115,8 +128,12 @@ async function load() {
     profile,
     weights: Object.fromEntries(w.data.map(r => [r.day, +r.kg])),
     workouts: Object.fromEntries(s.data.map(r => [r.day, { done: r.done, duration_s: r.duration_s, sets: r.sets || {} }])),
-    health: hc.data || null
+    health: hc.data || null,
+    logs: {},
+    stats: Object.fromEntries(stt.data.map(r => [r.exercise, { sets: r.sets, last_day: r.last_day }]))
   };
+  for (const r of lg.data) ((db.logs[r.day] ??= {})[r.exercise] ??= []).push({ kg: +r.kg, reps: +r.reps });
+  for (const k in progCache) delete progCache[k];
   const gh = new URLSearchParams(location.search).get('gh');
   if (gh) { history.replaceState(null, '', location.pathname + '#sante'); current = 'sante'; }
   render(false);
@@ -160,6 +177,76 @@ function status(d) {
 }
 const monday = () => day(-wd(T));
 const weekDate = i => { const d = monday(); d.setDate(d.getDate() + i); return d; };
+
+/* ---------- Séries faites ---------- */
+const fmtKg = v => (+v).toLocaleString('fr-FR', { maximumFractionDigits: 2 });
+const setTxt = g => +g.kg ? `${fmtKg(g.kg)} kg × ${g.reps}` : `${g.reps} rép.`;
+function lastTime(name, before) {
+  let best = null;
+  for (const dd in db.logs) if (dd < before && db.logs[dd][name]?.length && (!best || dd > best)) best = dd;
+  return best ? { day: best, sets: db.logs[best][name] } : null;
+}
+// Écart avec la série d'avant : la charge si elle a changé, sinon les répétitions.
+function setDelta(cur, prev) {
+  if (!prev) return '';
+  const dk = Math.round((cur.kg - prev.kg) * 100) / 100, dr = cur.reps - prev.reps;
+  if (dk) return `<span class="pill ${dk > 0 ? 'good' : 'up'}">${dk > 0 ? '+' : '−'}${fmtKg(Math.abs(dk))} kg</span>`;
+  if (dr) return `<span class="pill ${dr > 0 ? 'good' : 'up'}">${dr > 0 ? '+' : '−'}${Math.abs(dr)}</span>`;
+  return '<span class="pill flat">=</span>';
+}
+function exBlock(e, i, k, d) {
+  const logs = db.logs[k]?.[e.nom] || [], n = Math.max(Math.max(1, Math.min(10, +e.s || 1)), logs.length), prev = lastTime(e.nom, k);
+  let out = '';
+  for (let j = 0; j < n; j++) {
+    const g = logs[j];
+    if (g) out += `<div class="setrow done"><span class="sn">${j + 1}</span><b>${setTxt(g)}</b>${setDelta(g, logs[j - 1])}${j === logs.length - 1 ? `<button class="del" data-act="unset" data-ex="${i}" aria-label="Annuler la série ${j + 1}">×</button>` : ''}</div>`;
+    else if (j === logs.length && d <= T) {
+      const pk = logs[j - 1]?.kg ?? prev?.sets[j]?.kg ?? prev?.sets[0]?.kg ?? (+e.kg || 0);
+      out += `<form class="setrow active" data-form="set" data-ex="${i}"><span class="sn">${j + 1}</span>
+        <label class="mini-field"><input id="set-kg-${i}" type="number" inputmode="decimal" step="0.25" min="0" max="1000" value="${pk}" aria-label="Charge en kilos, ${esc(e.nom)}"><span>kg</span></label>
+        <label class="mini-field"><input id="set-reps-${i}" type="number" inputmode="numeric" step="1" min="0" max="1000" value="${+e.r || 0}" aria-label="Répétitions, ${esc(e.nom)}"><span>rép.</span></label>
+        <button class="mini primary" type="submit">Valider</button></form>`;
+    } else out += `<div class="setrow todo"><span class="sn">${j + 1}</span><span class="muted small">${+e.kg ? fmtKg(e.kg) + ' kg × ' : ''}${+e.r || 0} prévues</span></div>`;
+  }
+  return `<div class="ex"><div class="row between"><h3>${esc(e.nom)}</h3><span class="small muted">${Math.max(1, Math.min(10, +e.s || 1))} × ${+e.r || 0}${+e.kg ? ' · ' + fmtKg(e.kg) + ' kg' : ''}</span></div>
+    ${prev ? `<p class="small muted">Dernière fois, le ${dShort(fromIso(prev.day))} : ${prev.sets.map(setTxt).join(' · ')}</p>` : ''}
+    <div class="setlist">${out}</div>
+    <button class="rm" data-act="rm-ex" data-i="${i}">Retirer du programme</button></div>`;
+}
+async function logSet(i) {
+  const k = iso(weekDate(selDay)), e = workout(selDay)?.ex[i]; if (!e) return;
+  const kgv = Math.round(parseFloat(String(document.getElementById('set-kg-' + i).value).replace(',', '.')) * 100) / 100, reps = Math.round(+document.getElementById('set-reps-' + i).value);
+  if (!isFinite(kgv) || kgv < 0 || kgv > 1000 || !isFinite(reps) || reps < 0 || reps > 1000) return toast('Entre une charge et un nombre de répétitions valides.');
+  const logs = (db.logs[k] ??= {})[e.nom] ??= [];
+  logs.push({ kg: kgv, reps });
+  const st = db.stats[e.nom] ??= { sets: 0, last_day: k }; st.sets++; if (k > st.last_day) st.last_day = k;
+  delete progCache[e.nom];
+  if (k === iso(T) && !db.workouts[k]?.done) {
+    const dur = db.profile.rest_dur * 1000;
+    rest = { end: Date.now() + dur, dur }; scheduleBeep(dur / 1000);
+    if (!local.chrono.run && !local.chrono.acc) { local.chrono = { run: true, at: Date.now(), acc: 0 }; saveLocal(); }
+  }
+  render(true);
+  failed((await sb.from('set_logs').upsert({ user_id: user.id, day: k, exercise: e.nom, set_no: logs.length, kg: kgv, reps })).error);
+}
+async function unlogSet(i) {
+  const k = iso(weekDate(selDay)), e = workout(selDay)?.ex[i], logs = e && db.logs[k]?.[e.nom]; if (!logs?.length) return;
+  const no = logs.length; logs.pop();
+  const st = db.stats[e.nom]; if (st && --st.sets <= 0) delete db.stats[e.nom];
+  delete progCache[e.nom];
+  render(true);
+  failed((await sb.from('set_logs').delete().eq('user_id', user.id).eq('day', k).eq('exercise', e.nom).eq('set_no', no)).error);
+}
+// Bip de fin de repos, programmé à l'avance (fonctionne tant que l'app reste ouverte à l'écran).
+let actx = null, beeps = [];
+function cancelBeep() { beeps.forEach(o => { try { o.stop(); o.disconnect(); } catch (e) {} }); beeps = []; }
+function scheduleBeep(sec) {
+  try {
+    actx = actx || new (window.AudioContext || window.webkitAudioContext)(); actx.resume(); cancelBeep();
+    [0, 0.35, 0.7].forEach(o => { const osc = actx.createOscillator(), g = actx.createGain(), t = actx.currentTime + sec + o;
+      osc.frequency.value = 880; g.gain.value = 0.25; osc.connect(g); g.connect(actx.destination); osc.start(t); osc.stop(t + 0.2); beeps.push(osc); });
+  } catch (e) {}
+}
 
 /* ---------- Chrono et repos ---------- */
 const chronoSec = () => Math.floor((local.chrono.acc + (local.chrono.run ? Date.now() - local.chrono.at : 0)) / 1000);
@@ -283,7 +370,7 @@ function vAccueil() {
 }
 
 function vSeances() {
-  const d = weekDate(selDay), k = iso(d), w = workout(selDay), st = status(d), rec = db.workouts[k], sets = rec?.sets || {};
+  const d = weekDate(selDay), k = iso(d), w = workout(selDay), st = status(d), rec = db.workouts[k];
   const m0 = new Date(T.getFullYear(), T.getMonth(), 1, 12), nb = new Date(T.getFullYear(), T.getMonth() + 1, 0).getDate();
   let cal = WD.map(l => `<span class="wd">${l}</span>`).join('') + '<span></span>'.repeat(wd(m0)), nDone = 0;
   for (let i = 1; i <= nb; i++) { const dd = new Date(T.getFullYear(), T.getMonth(), i, 12), s2 = status(dd);
@@ -295,10 +382,7 @@ function vSeances() {
       <div class="card-head"><span class="label">${WDN[selDay]} ${dShort(d)}</span><span class="small muted">${w ? (+w.duree || 0) + ' min' : ''}</span></div>
       ${w ? `<div style="margin-bottom:10px">${h2(esc(w.nom))}</div>
         ${d <= T && st !== 'done' ? chronoBox() : ''}
-        ${w.ex.map((e, i) => { const n = Math.max(1, Math.min(10, +e.s || 1)), c = +sets[i] || 0;
-          return `<div class="ex"><div class="row between"><h3>${esc(e.nom)}</h3><span class="small muted">${n} × ${+e.r || 0}${+e.kg ? ' · ' + (+e.kg).toLocaleString('fr-FR') + ' kg' : ''}</span></div>
-          <div class="sets">${Array.from({ length: n }, (_, j) => `<button class="set${j < c ? ' on' : ''}" data-act="set" data-ex="${i}" data-j="${j}" aria-label="Série ${j + 1} de ${esc(e.nom)}" aria-pressed="${j < c}">${+e.r || 0}</button>`).join('')}</div>
-          <button class="rm" data-act="rm-ex" data-i="${i}">Retirer du programme</button></div>`; }).join('')}`
+        ${w.ex.map((e, i) => exBlock(e, i, k, d)).join('')}`
       : `${h2('Repos')}<p class="muted small" style="margin-top:4px">Pas de séance prévue ce jour-là. Ajoute un exercice ci-dessous pour en créer une.</p>`}
       <div style="margin-top:14px">${!w ? '' : d > T ? `<p class="note">Séance prévue ${dLong(d)}. Tu pourras la valider ce jour-là.</p>`
         : `<button class="btn ${st === 'done' ? 'done' : 'primary'}" data-act="done">${st === 'done' ? `Séance validée${rec?.duration_s ? ' en ' + Math.max(1, Math.round(rec.duration_s / 60)) + ' min' : ''}, annuler` : 'Valider la séance'}</button>`}</div>
@@ -306,6 +390,8 @@ function vSeances() {
     <section class="card">
       <div class="card-head"><span class="label">Ajouter un exercice le ${WDN[selDay].toLowerCase()}</span></div>
       <form class="addform" id="form-ex">
+        <label class="field wide">Bibliothèque<input id="lib-q" type="search" placeholder="Chercher parmi 897 exercices (noms en anglais)" autocomplete="off"></label>
+        <div id="lib-results" class="lib wide"></div>
         <label class="field wide">Exercice<input id="ex-nom" required maxlength="60" placeholder="Ex. Dips" autocomplete="off"></label>
         <label class="field">Séries<input id="ex-series" type="number" inputmode="numeric" min="1" max="10" value="3" required></label>
         <label class="field">Répétitions<input id="ex-reps" type="number" inputmode="numeric" min="1" max="200" value="10" required></label>
@@ -404,6 +490,38 @@ function vSante() {
   </div>`;
 }
 
+function loadProg(name) {
+  progCache[name] = 'loading';
+  fetchAll(() => sb.from('set_logs').select('day,set_no,kg,reps').eq('user_id', user.id).eq('exercise', name).order('day').order('set_no'))
+    .then(r => { progCache[name] = r.error ? 'error' : r.data; if (current === 'progres') render(true); });
+}
+function vProgres() {
+  const names = Object.keys(db.stats).sort((a, b) => a.localeCompare(b, 'fr'));
+  if (!names.length) return header('Progrès', 'Ta progression, exercice par exercice') + `<div class="stack"><section class="card">${h2('Rien à afficher pour l\'instant')}<p class="muted small" style="margin:4px 0 14px">Valide tes séries dans Séances : chaque charge et chaque répétition est enregistrée, et ta progression apparaît ici.</p><button class="btn primary" data-go="seances">Aller à ma séance</button></section></div>`;
+  if (!progEx || !db.stats[progEx]) progEx = [...names].sort((a, b) => db.stats[a].last_day < db.stats[b].last_day ? 1 : -1)[0];
+  const rows = progCache[progEx]; if (!rows) loadProg(progEx);
+  let body;
+  if (!Array.isArray(rows)) body = `<p class="${rows === 'error' ? 'note err' : 'muted small'}">${rows === 'error' ? 'Chargement impossible. Vérifie ta connexion.' : 'Chargement…'}</p>`;
+  else if (!rows.length) body = '<p class="muted small">Aucune série enregistrée pour cet exercice.</p>';
+  else {
+    const by = {}; rows.forEach(r => (by[r.day] ??= []).push({ kg: +r.kg, reps: +r.reps }));
+    const useKg = rows.some(r => +r.kg > 0), ses = Object.keys(by).sort().map(dd => ({ d: dd, sets: by[dd], v: Math.max(...by[dd].map(g => useKg ? g.kg : g.reps)) }));
+    const f = ses[0], l = ses[ses.length - 1], diff = Math.round((l.v - f.v) * 100) / 100, unit = useKg ? ' kg' : ' rép.', best = Math.max(...ses.map(x => x.v));
+    body = `<div class="label" style="margin-bottom:8px">${useKg ? 'Charge la plus lourde par séance' : 'Meilleure série par séance'}</div>
+      <div class="row between"><div class="big" style="font-size:32px">${ses.length > 1 ? fmtKg(f.v) + ' → ' : ''}${fmtKg(l.v)}<small>${unit.trim()}</small></div>${ses.length > 1 ? `<span class="pill ${diff > 0 ? 'good' : diff < 0 ? 'up' : 'flat'}">${diff > 0 ? '+' : diff < 0 ? '−' : ''}${fmtKg(Math.abs(diff))}${unit}</span>` : ''}</div>
+      <p class="small muted" style="margin:6px 0 10px">${ses.length > 1 ? `Du ${dShort(fromIso(f.d))} au ${dShort(fromIso(l.d))}, ${ses.length} séances. Record : ${fmtKg(best)}${unit}.` : `Première séance le ${dShort(fromIso(f.d))}. La courbe apparaît à partir de deux séances.`}</p>
+      ${ses.length > 1 ? lineChart(ses.map(x => x.v), ses.map(x => dShort(fromIso(x.d))), { id: 'p', xs: ses.map(x => fromIso(x.d).getTime()), alt: 'Progression sur ' + progEx }) : ''}
+      <div class="label" style="margin:14px 0 4px">Dernières séances</div>
+      ${ses.slice(-5).reverse().map(x => `<div class="row between" style="padding:8px 0;border-top:1px solid var(--line);flex-wrap:nowrap;align-items:baseline"><span class="small muted" style="white-space:nowrap">${dShort(fromIso(x.d))}</span><span class="small" style="text-align:right">${x.sets.map(setTxt).join(' · ')}</span></div>`).join('')}`;
+  }
+  return header('Progrès', 'Ta progression, exercice par exercice') + `<div class="stack">
+    <section class="card">
+      <label class="field">Exercice<select id="prog-ex">${names.map(n => `<option value="${esc(n)}"${n === progEx ? ' selected' : ''}>${esc(n)}</option>`).join('')}</select></label>
+    </section>
+    <section class="card">${body}</section>
+  </div>`;
+}
+
 function vCompte() {
   const p = db.profile;
   return header('Mon compte', esc(user.email)) + `<div class="stack">
@@ -454,7 +572,7 @@ function authError(e) {
 }
 
 /* ---------- Navigation et actions ---------- */
-const TABS = [['accueil', 'Accueil', ICON.home, vAccueil], ['seances', 'Séances', ICON.bar, vSeances], ['poids', 'Poids', ICON.scale, vPoids], ['sante', 'Santé', ICON.heart, vSante]];
+const TABS = [['accueil', 'Accueil', ICON.home, vAccueil], ['seances', 'Séances', ICON.bar, vSeances], ['progres', 'Progrès', ICON.trend, vProgres], ['poids', 'Poids', ICON.scale, vPoids], ['sante', 'Santé', ICON.heart, vSante]];
 const ROUTES = [...TABS.map(x => x[0]), 'compte'];
 const view = document.getElementById('view'), tabs = document.getElementById('tabs');
 let current = 'accueil';
@@ -478,7 +596,7 @@ document.addEventListener('click', e => {
   const g = e.target.closest('[data-go]'); if (g) return go(g.dataset.go);
   const a = e.target.closest('[data-act]'); if (!a) return;
   const act = a.dataset.act;
-  if (act === 'rest-skip') { rest = null; return tick(); }
+  if (act === 'rest-skip') { rest = null; cancelBeep(); return tick(); }
   if (act === 'acct-mode') { acctMode = a.dataset.v; authMsg = null; return render(true); }
   if (act === 'signout') { sb.auth.signOut(); return; }
   if (act === 'reload') return load();
@@ -488,18 +606,11 @@ document.addEventListener('click', e => {
   if (!db) return;
   const k = iso(weekDate(selDay));
   if (act === 'sel') selDay = +a.dataset.i;
-  if (act === 'set') {
-    const rec = getW(k), i = a.dataset.ex, j = +a.dataset.j, on = (+rec.sets[i] || 0) !== j + 1;
-    rec.sets = { ...rec.sets, [i]: on ? j + 1 : j };
-    if (on && k === iso(T) && !rec.done) {
-      rest = { end: Date.now() + db.profile.rest_dur * 1000, dur: db.profile.rest_dur * 1000 };
-      if (!local.chrono.run && !local.chrono.acc) { local.chrono = { run: true, at: Date.now(), acc: 0 }; saveLocal(); }
-    }
-    saveWorkout(k);
-  }
+  if (act === 'unset') return unlogSet(+a.dataset.ex);
+  if (act === 'lib-pick') { document.getElementById('ex-nom').value = a.dataset.n; document.getElementById('lib-q').value = ''; document.getElementById('lib-results').innerHTML = ''; document.getElementById('ex-series').focus(); return; }
   if (act === 'done') {
     const rec = getW(k); rec.done = !rec.done;
-    if (rec.done) { if (k === iso(T) && chronoSec() > 0) { rec.duration_s = chronoSec(); local.chrono = { run: false, at: 0, acc: 0 }; saveLocal(); } rest = null; }
+    if (rec.done) { if (k === iso(T) && chronoSec() > 0) { rec.duration_s = chronoSec(); local.chrono = { run: false, at: 0, acc: 0 }; saveLocal(); } rest = null; cancelBeep(); }
     else rec.duration_s = null;
     saveWorkout(k);
   }
@@ -533,6 +644,7 @@ document.addEventListener('submit', async e => {
     return;
   }
   if (!db) return;
+  if (e.target.dataset.form === 'set') return logSet(+e.target.dataset.ex);
   if (id === 'form-poids') {
     const v = parseFloat(String($('poids-kg').value).replace(',', '.')), d = $('poids-date').value;
     if (!isFinite(v) || v < 20 || v > 400 || !d || d > iso(T)) return toast('Entre un poids entre 20 et 400 kg, à une date passée ou du jour.');
@@ -550,6 +662,19 @@ document.addEventListener('submit', async e => {
     if (g != null && (!isFinite(g) || g < 20 || g > 400)) return toast('Objectif : entre 20 et 400 kg.');
     if (await saveProfile({ prenom: $('profil-prenom').value.trim() || null, goal_kg: g })) toast('Profil enregistré.');
   }
+});
+
+document.addEventListener('change', e => { if (e.target.id === 'prog-ex') { progEx = e.target.value; render(true); } });
+// Bibliothèque d'exercices (free-exercise-db, domaine public) : chargée à la première recherche.
+const norm = t => t.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+document.addEventListener('input', async e => {
+  if (e.target.id !== 'lib-q') return;
+  const box = document.getElementById('lib-results'), q = norm(e.target.value.trim());
+  if (q.length < 2) { box.innerHTML = ''; return; }
+  if (!LIB) { try { LIB = (await (await fetch('data/exercises.json')).json()).map(x => ({ ...x, k: norm(`${x.n} ${x.m} ${x.e}`) })); } catch (err) { box.innerHTML = '<p class="note err">Bibliothèque indisponible pour le moment.</p>'; return; } }
+  if (norm(document.getElementById('lib-q')?.value.trim() || '') !== q) return;
+  const words = q.split(/\s+/), hits = LIB.filter(x => words.every(w => x.k.includes(w))).slice(0, 8);
+  box.innerHTML = hits.length ? hits.map(x => `<button type="button" class="libitem" data-act="lib-pick" data-n="${esc(x.n)}"><b>${esc(x.n)}</b><span>${esc([x.m, x.e].filter(Boolean).join(' · '))}</span></button>`).join('') : '<p class="small muted">Aucun exercice trouvé. Tu peux écrire le nom toi-même ci-dessous.</p>';
 });
 
 /* ---------- Démarrage ---------- */
