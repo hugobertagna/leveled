@@ -58,6 +58,29 @@ const BPM = (() => { const r = rng(7), now = new Date().getHours(), out = [];
   for (let i = 23; i >= 0; i--) { const h = (now - i + 24) % 24; let v = h < 7 ? 56 : 70; if (h === 18) v = 128; if (h === 19) v = 96; out.push({ h, v: Math.round(v + (r() - 0.5) * 8) }); }
   return out; })();
 
+const hm = m => { const r = Math.round(m); return `${Math.floor(r / 60)} h ${pad(r % 60)}`; };
+const hhmm = t => { const d = new Date(t); return `${d.getHours()} h ${pad(d.getMinutes())}`; };
+function demoHealth() {
+  let t = 0; const tot = { E: 0, R: 0, L: 0, P: 0 };
+  const segs = SLEEP.map(([c, m]) => { const g = [c, t, m]; t += m; tot[c] += m; return g; });
+  return { demo: true, errors: [], steps: STEPS.map((v, i) => ({ d: day(i - 6), v })),
+    hr: { now: BPM[23].v, rest: Math.min(...BPM.map(b => b.v)), hourly: BPM.map(b => ({ h: b.h, v: b.v })) },
+    sleep: { asleep: t - tot.E, span: t, from: '23 h 38', to: '7 h 02', segs, tot } };
+}
+const STG = { AWAKE: 'E', RESTLESS: 'E', OUT_OF_BED: 'E', REM: 'R', LIGHT: 'L', ASLEEP: 'L', DEEP: 'P' };
+function realHealth(x) {
+  const H = { demo: false, errors: x.errors || [], steps: null, hr: null, sleep: null };
+  if (Array.isArray(x.steps)) H.steps = x.steps.map(p => ({ d: fromIso(p.date), v: +p.count || 0 }));
+  if (x.hr) H.hr = { now: x.hr.now ?? null, rest: x.hr.rest ?? null, hourly: (x.hr.hourly || []).filter(p => p.avg != null).map(p => ({ h: new Date(p.t).getHours(), v: Math.round(p.avg) })) };
+  if (x.sleep && x.sleep.start && x.sleep.end) {
+    const a = Date.parse(x.sleep.start), b = Date.parse(x.sleep.end), tot = { E: 0, R: 0, L: 0, P: 0 };
+    const segs = (x.sleep.stages || []).map(g => { const c = STG[g.type] || 'L', m = (Date.parse(g.end) - Date.parse(g.start)) / 60000; tot[c] += m; return [c, (Date.parse(g.start) - a) / 60000, m]; });
+    H.sleep = { asleep: x.sleep.asleepMin ?? (segs.length ? tot.R + tot.L + tot.P : (b - a) / 60000), span: Math.max(1, (b - a) / 60000), from: hhmm(a), to: hhmm(b), segs, tot };
+  }
+  return H;
+}
+const health = () => db.health?.data ? realHealth(db.health.data) : demoHealth();
+
 /* ---------- État ---------- */
 let user = null, db = null, booting = true, loadErr = false;
 // Le chrono en cours reste sur l'appareil : il n'a de sens que pendant la séance.
@@ -65,7 +88,7 @@ const LKEY = 'hugtrack-local-v1';
 let local = { chrono: { run: false, at: 0, acc: 0 } };
 try { Object.assign(local, JSON.parse(localStorage.getItem(LKEY) || '{}')); } catch (e) {}
 const saveLocal = () => { try { localStorage.setItem(LKEY, JSON.stringify(local)); } catch (e) {} };
-let selDay = wd(T), range = 30, showAll = false, connectMsg = false, acctMode = 'login', authMsg = null, authEmail = '', authBusy = false, rest = null;
+let selDay = wd(T), range = 30, showAll = false, connectMsg = false, acctMode = 'login', authMsg = null, authEmail = '', authBusy = false, rest = null, syncing = false;
 
 /* ---------- Données ---------- */
 let toastTimer;
@@ -75,10 +98,11 @@ const failed = error => { if (error) { console.error(error); toast("Enregistreme
 async function load() {
   db = null; loadErr = false; render(false);
   const uid = user.id;
-  const [p, w, s] = await Promise.all([
+  const [p, w, s, hc] = await Promise.all([
     sb.from('profiles').select('*').eq('user_id', uid).maybeSingle(),
     sb.from('weights').select('day,kg').eq('user_id', uid).order('day'),
-    sb.from('workouts').select('day,done,duration_s,sets').eq('user_id', uid)
+    sb.from('workouts').select('day,done,duration_s,sets').eq('user_id', uid),
+    sb.from('health_cache').select('data,synced_at').eq('user_id', uid).maybeSingle()
   ]);
   if (!user || user.id !== uid) return;
   let profile = p.data, err = p.error || w.error || s.error;
@@ -90,9 +114,34 @@ async function load() {
   db = {
     profile,
     weights: Object.fromEntries(w.data.map(r => [r.day, +r.kg])),
-    workouts: Object.fromEntries(s.data.map(r => [r.day, { done: r.done, duration_s: r.duration_s, sets: r.sets || {} }]))
+    workouts: Object.fromEntries(s.data.map(r => [r.day, { done: r.done, duration_s: r.duration_s, sets: r.sets || {} }])),
+    health: hc.data || null
   };
+  const gh = new URLSearchParams(location.search).get('gh');
+  if (gh) { history.replaceState(null, '', location.pathname + '#sante'); current = 'sante'; }
   render(false);
+  if (gh) toast(gh === 'ok' ? 'Google Health est relié.' : gh === 'refus' ? 'Liaison Google Health annulée.' : 'La liaison Google Health a échoué. Réessaie.');
+  if (db.health && Date.now() - Date.parse(db.health.synced_at) > 10 * 60 * 1000) syncHealth(false);
+}
+async function syncHealth(manual) {
+  if (syncing || !db) return;
+  syncing = true; if (manual) render(true);
+  let res; try { res = await sb.functions.invoke('google-health/sync', { method: 'POST', body: { today: iso(new Date()) } }); } catch (e) { res = { error: e }; }
+  syncing = false;
+  if (!db) return;
+  if (res.error || !res.data) { if (manual) toast('Synchronisation impossible. Réessaie plus tard.'); }
+  else if (!res.data.connected) { db.health = null; if (res.data.expired) toast('La liaison Google Health a expiré. Relie-la à nouveau.'); }
+  else db.health = { data: res.data.data, synced_at: new Date().toISOString() };
+  if (manual || current === 'accueil' || current === 'sante') render(true);
+}
+async function connectHealth() {
+  let res; try { res = await sb.functions.invoke('google-health/start', { method: 'POST' }); } catch (e) { res = { error: e }; }
+  if (res.data?.url) location.href = res.data.url; else { connectMsg = true; render(true); }
+}
+async function disconnectHealth() {
+  let res; try { res = await sb.functions.invoke('google-health/disconnect', { method: 'POST' }); } catch (e) { res = { error: e }; }
+  if (res.error) return toast('Impossible de délier pour le moment. Réessaie.');
+  db.health = null; connectMsg = false; render(true); toast('Google Health est délié.');
 }
 async function saveWeight(d, v) { db.weights[d] = v; render(true); failed((await sb.from('weights').upsert({ user_id: user.id, day: d, kg: v })).error); }
 async function deleteWeight(d) { delete db.weights[d]; render(true); failed((await sb.from('weights').delete().eq('user_id', user.id).eq('day', d)).error); }
@@ -154,22 +203,22 @@ function lineChart(vals, labels, o = {}) {
   if (!o.spark && labels && n > 1) [[0, 'start'], [Math.floor((n - 1) / 2), 'middle'], [n - 1, 'end']].forEach(([i, a], j) => { if (j === 1 && (n < 3 || x(i) < pl + 70 || x(i) > w - pr - 70)) return; s += `<text x="${x(i)}" y="${h - 5}" text-anchor="${a}">${labels[i]}</text>`; });
   return s + '</svg>';
 }
-function stepsChart() {
-  const w = 340, h = 150, pl = 40, pr = 6, pt = 10, pb = 22, max = 14000, bw = 26, y = v => pt + (1 - v / max) * (h - pt - pb);
+function stepsChart(st) {
+  const w = 340, h = 150, pl = 40, pr = 6, pt = 10, pb = 22, bw = 26, n = st.length;
+  const max = Math.max(14000, Math.ceil(Math.max(...st.map(p => p.v)) / 2000) * 2000), y = v => pt + (1 - v / max) * (h - pt - pb);
   let s = `<svg viewBox="0 0 ${w} ${h}" role="img" aria-label="Pas des 7 derniers jours">`;
-  [0, 7000, 14000].forEach(t => s += `<line x1="${pl}" x2="${w - pr}" y1="${y(t)}" y2="${y(t)}" stroke="var(--line)"/><text x="${pl - 6}" y="${y(t) + 4}" text-anchor="end">${int(t)}</text>`);
-  STEPS.forEach((v, i) => { const cx = pl + (i + 0.5) * (w - pl - pr) / 7, last = i === 6;
-    s += `<rect x="${cx - bw / 2}" y="${y(v)}" width="${bw}" height="${h - pb - y(v)}" rx="7" fill="${last ? 'var(--sky-deep)' : v >= 10000 ? 'var(--sky)' : 'var(--bar-dim)'}"/><text x="${cx}" y="${h - 5}" text-anchor="middle" ${last ? 'font-weight="700" style="fill:var(--ink)"' : ''}>${WD[wd(day(i - 6))]}</text>`; });
+  [0, max / 2, max].forEach(t => s += `<line x1="${pl}" x2="${w - pr}" y1="${y(t)}" y2="${y(t)}" stroke="var(--line)"/><text x="${pl - 6}" y="${y(t) + 4}" text-anchor="end">${int(t)}</text>`);
+  st.forEach((p, i) => { const cx = pl + (i + 0.5) * (w - pl - pr) / n, last = i === n - 1;
+    s += `<rect x="${cx - bw / 2}" y="${y(p.v)}" width="${bw}" height="${Math.max(0, h - pb - y(p.v))}" rx="7" fill="${last ? 'var(--sky-deep)' : p.v >= 10000 ? 'var(--sky)' : 'var(--bar-dim)'}"/><text x="${cx}" y="${h - 5}" text-anchor="middle" ${last ? 'font-weight="700" style="fill:var(--ink)"' : ''}>${WD[wd(p.d)]}</text>`; });
   s += `<line x1="${pl}" x2="${w - pr}" y1="${y(10000)}" y2="${y(10000)}" stroke="var(--ember)" stroke-dasharray="4 4" stroke-width="1.5"/>`;
   return s + '</svg>';
 }
-function sleepChart() {
-  const w = 340, h = 128, pl = 4, pr = 4, pt = 6, rowH = 22, gap = 4, total = SLEEP.reduce((a, s) => a + s[1], 0), rows = ['E', 'R', 'L', 'P'];
-  let s = `<svg viewBox="0 0 ${w} ${h}" role="img" aria-label="Phases de sommeil de la nuit">`, t = 0;
+function sleepChart(sl) {
+  const w = 340, h = 128, pl = 4, pr = 4, pt = 6, rowH = 22, gap = 4, rows = ['E', 'R', 'L', 'P'], k = (w - pl - pr) / sl.span;
+  let s = `<svg viewBox="0 0 ${w} ${h}" role="img" aria-label="Phases de sommeil de la nuit">`;
   rows.forEach((_, i) => s += `<rect x="${pl}" y="${pt + i * (rowH + gap)}" width="${w - pl - pr}" height="${rowH}" rx="6" fill="var(--cloud)"/>`);
-  SLEEP.forEach(([st, m]) => { const x = pl + t / total * (w - pl - pr), ww = Math.max(2, m / total * (w - pl - pr) - 1);
-    s += `<rect x="${x}" y="${pt + rows.indexOf(st) * (rowH + gap)}" width="${ww}" height="${rowH}" rx="5" fill="${STAGE[st][1]}"/>`; t += m; });
-  s += `<text x="${pl}" y="${h - 4}">23 h 38</text><text x="${w - pr}" y="${h - 4}" text-anchor="end">7 h 02</text>`;
+  sl.segs.forEach(([c, at, m]) => { s += `<rect x="${(pl + at * k).toFixed(1)}" y="${pt + rows.indexOf(c) * (rowH + gap)}" width="${Math.max(2, m * k - 1).toFixed(1)}" height="${rowH}" rx="5" fill="${STAGE[c][1]}"/>`; });
+  s += `<text x="${pl}" y="${h - 4}">${sl.from}</text><text x="${w - pr}" y="${h - 4}" text-anchor="end">${sl.to}</text>`;
   return s + '</svg>';
 }
 const ring = (pct, size, sw) => { const r = (size - sw) / 2, c = 2 * Math.PI * r;
@@ -190,9 +239,6 @@ function weekStrip(selectable) {
 }
 const header = (title, sub, noAcct) => `<header class="sky"><div class="brand">HugTrack</div>${noAcct ? '' : `<button class="acct" data-go="compte" aria-label="Mon compte">${ICON.user}</button>`}<h1>${title}</h1><p class="sub">${sub}</p></header>`;
 const h2 = t => `<h2 style="font-family:var(--font-display);font-size:22px;line-height:1.2">${t}</h2>`;
-const sleepMin = SLEEP.filter(s => s[0] !== 'E').reduce((a, s) => a + s[1], 0);
-const sleepTxt = `${Math.floor(sleepMin / 60)} h ${pad(sleepMin % 60)}`;
-const bpmNow = BPM[BPM.length - 1].v, bpmRest = Math.min(...BPM.map(b => b.v));
 
 /* ---------- Vues ---------- */
 function vAccueil() {
@@ -210,7 +256,7 @@ function vAccueil() {
       ${pct != null ? `<div class="progress" aria-hidden="true"><i style="width:${(pct * 100).toFixed(0)}%"></i></div>` : ''}
       <div class="row between small muted" style="margin-top:8px"><span>${s.length > 1 ? `${delta(last.v - first.v).t} kg depuis le ${dShort(fromIso(first.d))}` : ''}</span>${goal != null ? `<span>Objectif ${kg(goal)} kg</span>` : '<button class="link" data-go="compte">Définir un objectif</button>'}</div>`;
   }
-  const prenom = db.profile.prenom ? ' ' + esc(db.profile.prenom) : '';
+  const prenom = db.profile.prenom ? ' ' + esc(db.profile.prenom) : '', H = health(), stp = H.steps ? H.steps[H.steps.length - 1].v : null;
   return header('Bonjour' + prenom, cap(dLong(T))) + `<div class="stack">
     <section class="card">
       <div class="card-head"><span class="label">Poids</span>${last ? '<button class="link" data-go="poids">Détail</button>' : ''}</div>
@@ -227,11 +273,11 @@ function vAccueil() {
       <div class="card-head"><span class="label">Cette semaine</span><button class="link" data-go="seances">Planning</button></div>
       ${weekStrip(false)}
     </section>
-    <div class="row between" style="padding:0 2px"><span class="label">Santé</span><span class="pill demo">Données d'exemple</span></div>
+    <div class="row between" style="padding:0 2px"><span class="label">Santé</span>${H.demo ? '<span class="pill demo">Données d\'exemple</span>' : '<span class="small muted">Google Health</span>'}</div>
     <div class="tiles">
-      <button class="tile" data-go="sante"><span class="ico">${ICON.steps}</span><b>${int(STEPS[6])}</b><span>pas sur 10 000</span></button>
-      <button class="tile" data-go="sante"><span class="ico heart">${ICON.heartS}</span><b>${bpmNow}</b><span>bpm maintenant</span></button>
-      <button class="tile" data-go="sante"><span class="ico">${ICON.moon}</span><b>${sleepTxt}</b><span>de sommeil</span></button>
+      <button class="tile" data-go="sante"><span class="ico">${ICON.steps}</span><b>${stp != null ? int(stp) : '–'}</b><span>pas sur 10 000</span></button>
+      <button class="tile" data-go="sante"><span class="ico heart">${ICON.heartS}</span><b>${H.hr?.now ?? '–'}</b><span>bpm, dernière mesure</span></button>
+      <button class="tile" data-go="sante"><span class="ico">${ICON.moon}</span><b>${H.sleep ? hm(H.sleep.asleep) : '–'}</b><span>de sommeil</span></button>
     </div>
   </div>`;
 }
@@ -314,40 +360,45 @@ function vPoids() {
 }
 
 function vSante() {
-  const tot = { E: 0, R: 0, L: 0, P: 0 }; SLEEP.forEach(([s, m]) => tot[s] += m);
-  const avg = STEPS.reduce((a, b) => a + b, 0) / 7, hm = m => m >= 60 ? `${Math.floor(m / 60)} h ${pad(m % 60)}` : `${m} min`;
-  return header('Santé', 'Pas, sommeil et cœur depuis Google Health') + `<div class="stack">
-    <section class="card">
-      <div class="row between" style="margin-bottom:10px"><span class="label">Google Health</span><span class="pill demo">Données d'exemple</span></div>
-      <p class="small muted" style="margin-bottom:12px">Tout ce qui suit est un exemple, pas tes vraies mesures. Une fois ta montre reliée, ces chiffres viendront de ton compte Google Health.</p>
+  const H = health(), none = '<p class="note">Aucune donnée reçue de Google Health pour l\'instant.</p>';
+  const stp = H.steps ? H.steps[H.steps.length - 1].v : null, avg = H.steps ? H.steps.reduce((a, p) => a + p.v, 0) / H.steps.length : 0;
+  const hr = H.hr, hrMax = hr && hr.hourly.length ? Math.max(...hr.hourly.map(p => p.v)) : 0;
+  const top = H.demo ? `<div class="row between" style="margin-bottom:10px"><span class="label">Google Health</span><span class="pill demo">Données d'exemple</span></div>
+      <p class="small muted" style="margin-bottom:12px">Tout ce qui suit est un exemple, pas tes vraies mesures. Relie ton compte Google Health pour voir les pas, le cœur et le sommeil de ta montre.</p>
       <button class="btn primary" data-act="connect">Connecter Google Health</button>
-      ${connectMsg ? `<p class="note" style="margin-top:10px">La liaison avec Google Health n'est pas encore disponible dans HugTrack. C'est la prochaine étape.</p>` : ''}
-    </section>
+      ${connectMsg ? '<p class="note err" style="margin-top:10px">La liaison n\'a pas pu démarrer : elle n\'est pas encore configurée côté Google.</p>' : ''}`
+    : `<div class="row between" style="margin-bottom:10px"><span class="label">Google Health</span><span class="pill good">Relié</span></div>
+      <p class="small muted" style="margin-bottom:12px">Dernière synchronisation ${iso(new Date(db.health.synced_at)) === iso(new Date()) ? 'à ' + hhmm(db.health.synced_at) : 'le ' + dShort(new Date(db.health.synced_at))}.</p>
+      <button class="btn ghost" data-act="gh-sync" ${syncing ? 'disabled' : ''}>${syncing ? 'Synchronisation…' : 'Actualiser'}</button>
+      ${H.errors.length ? `<p class="note err" style="margin-top:10px">Certaines données n'ont pas pu être lues : ${H.errors.map(e => esc(e.split(' : ')[0])).join(', ')}.</p>` : ''}
+      <button class="rm" style="margin-top:10px" data-act="gh-off">Délier Google Health</button>`;
+  return header('Santé', 'Pas, sommeil et cœur depuis Google Health') + `<div class="stack">
+    <section class="card">${top}</section>
     <section class="card">
       <div class="card-head"><span class="label">Pas</span><span class="small muted">objectif 10 000</span></div>
-      <div class="row" style="gap:14px;margin-bottom:10px">${ring(STEPS[6] / 10000, 64, 8)}<div><div class="big" style="font-size:36px">${int(STEPS[6])}</div><span class="small muted">aujourd'hui, ${int(avg)} en moyenne sur 7 jours</span></div></div>
-      ${stepsChart()}
+      ${H.steps ? `<div class="row" style="gap:14px;margin-bottom:10px">${ring(stp / 10000, 64, 8)}<div><div class="big" style="font-size:36px">${int(stp)}</div><span class="small muted">aujourd'hui, ${int(avg)} en moyenne sur 7 jours</span></div></div>
+      ${stepsChart(H.steps)}` : none}
     </section>
     <section class="card">
       <div class="card-head"><span class="label">Fréquence cardiaque</span><span class="small muted">24 dernières heures</span></div>
-      <div class="row between" style="margin-bottom:8px"><div class="big" style="font-size:36px;color:var(--ember)">${bpmNow}<small>bpm</small></div><span class="pill flat">Repos ${bpmRest} bpm</span></div>
-      ${lineChart(BPM.map(b => b.v), BPM.map(b => b.h + ' h'), { min: 40, max: 140, step: 50, h: 150, color: 'var(--ember)', fill: 'var(--ember)', id: 'b', alt: 'Fréquence cardiaque sur 24 heures' })}
+      ${hr ? `<div class="row between" style="margin-bottom:8px"><div class="big" style="font-size:36px;color:var(--ember)">${hr.now ?? '–'}<small>bpm</small></div>${hr.rest != null ? `<span class="pill flat">Repos ${hr.rest} bpm</span>` : ''}</div>
+      ${hr.hourly.length > 1 ? lineChart(hr.hourly.map(p => p.v), hr.hourly.map(p => p.h + ' h'), { min: 40, max: hrMax > 140 ? 190 : 140, step: 50, h: 150, color: 'var(--ember)', fill: 'var(--ember)', id: 'b', alt: 'Fréquence cardiaque moyenne par heure' }) : ''}` : none}
     </section>
     <section class="card">
       <div class="card-head"><span class="label">Sommeil</span><span class="small muted">nuit dernière</span></div>
-      <div class="big" style="font-size:36px;margin-bottom:10px">${sleepTxt}</div>
-      ${sleepChart()}
-      <div class="stages">${['E', 'R', 'L', 'P'].map(k => `<span><em><i style="background:${STAGE[k][1]}"></i>${STAGE[k][0]}</em><b>${hm(tot[k])}</b></span>`).join('')}</div>
+      ${H.sleep ? `<div class="big" style="font-size:36px;margin-bottom:10px">${hm(H.sleep.asleep)}</div>
+      ${H.sleep.segs.length ? `${sleepChart(H.sleep)}
+      <div class="stages">${['E', 'R', 'L', 'P'].map(k => `<span><em><i style="background:${STAGE[k][1]}"></i>${STAGE[k][0]}</em><b>${H.sleep.tot[k] >= 60 ? hm(H.sleep.tot[k]) : Math.round(H.sleep.tot[k]) + ' min'}</b></span>`).join('')}</div>` : `<p class="small muted">De ${H.sleep.from} à ${H.sleep.to}. Le détail des phases n'est pas disponible pour cette nuit.</p>`}` : none}
     </section>
     <section class="card">
       <div class="card-head"><span class="label">Widget iPhone</span><span class="pill demo">Aperçu</span></div>
       <div class="home-mock">
-        <div class="widget" aria-label="Aperçu du widget : ${bpmNow} bpm, ${int(STEPS[6])} pas">
-          <div class="row between"><span class="w-name">HugTrack</span><span class="w-ico">${ring(STEPS[6] / 10000, 26, 5)}</span></div>
-          <div class="w-line" style="color:var(--ember)">${ICON.heartS}<b style="color:var(--ink)">${bpmNow}</b><span>bpm</span></div>
-          <div class="w-line" style="color:var(--sky-deep)">${ICON.steps}<b style="color:var(--ink)">${int(STEPS[6])}</b><span>pas</span></div>
+        <div class="widget" aria-label="Aperçu du widget">
+          <div class="row between"><span class="w-name">HugTrack</span><span class="w-ico">${ring((stp || 0) / 10000, 26, 5)}</span></div>
+          <div class="w-line" style="color:var(--ember)">${ICON.heartS}<b style="color:var(--ink)">${hr?.now ?? '–'}</b><span>bpm</span></div>
+          <div class="w-line" style="color:var(--sky-deep)">${ICON.steps}<b style="color:var(--ink)">${stp != null ? int(stp) : '–'}</b><span>pas</span></div>
         </div>
-        <p>Sur l'écran d'accueil : le cœur et les pas, rien d'autre.</p>
+        <p>Sur l'écran d'accueil : le cœur et les pas, rien d'autre. Le widget n'existe pas encore, c'est un aperçu.</p>
       </div>
     </section>
   </div>`;
@@ -366,7 +417,7 @@ function vCompte() {
     </section>
     <section class="card">
       <div class="card-head"><span class="label">Ce que le compte garde</span></div>
-      <ul class="checks"><li>Toutes tes pesées, avec la courbe et le tableau.</li><li>Ton programme, tes séries cochées et la durée de chaque séance.</li><li>Les mêmes données sur ton iPhone et ton ordinateur.</li></ul>
+      <ul class="checks"><li>Toutes tes pesées, avec la courbe et le tableau.</li><li>Ton programme, tes séries cochées et la durée de chaque séance.</li><li>La liaison avec Google Health, sans la refaire sur chaque appareil.</li><li>Les mêmes données sur ton iPhone et ton ordinateur.</li></ul>
     </section>
     <button class="btn ghost" data-act="signout">Me déconnecter</button>
   </div>`;
@@ -431,6 +482,9 @@ document.addEventListener('click', e => {
   if (act === 'acct-mode') { acctMode = a.dataset.v; authMsg = null; return render(true); }
   if (act === 'signout') { sb.auth.signOut(); return; }
   if (act === 'reload') return load();
+  if (act === 'connect') return connectHealth();
+  if (act === 'gh-sync') return syncHealth(true);
+  if (act === 'gh-off') { if (confirm('Délier Google Health ? Les données de santé affichées seront retirées de HugTrack.')) disconnectHealth(); return; }
   if (!db) return;
   const k = iso(weekDate(selDay));
   if (act === 'sel') selDay = +a.dataset.i;
@@ -458,7 +512,6 @@ document.addEventListener('click', e => {
   if (act === 'restdur') saveProfile({ rest_dur: +a.dataset.v });
   if (act === 'range') range = +a.dataset.v;
   if (act === 'all') showAll = !showAll;
-  if (act === 'connect') connectMsg = true;
   if (act === 'del-w') { const d = a.dataset.d; if (confirm(`Supprimer la pesée du ${dShort(fromIso(d))} ?`)) return deleteWeight(d); return; }
   render(true);
 });
