@@ -55,12 +55,13 @@ const LKEY = 'hugtrack-local-v1';
 let local = { chrono: { run: false, at: 0, acc: 0 } };
 try { Object.assign(local, JSON.parse(localStorage.getItem(LKEY) || '{}')); } catch (e) {}
 // Habillage : « v1 » (ciel) ou « v2 » (Système, avec les rangs). ?skin=v2 dans l'adresse le change aussi.
-{ const q = new URLSearchParams(location.search).get('skin'); if (q === 'v1' || q === 'v2') { local.skin = q; try { localStorage.setItem(LKEY, JSON.stringify(local)); } catch (e) {} } }
-const V2 = () => local.skin === 'v2';
+{ const q = new URLSearchParams(location.search).get('skin'); if (q === 'v1' || q === 'v2' || q === 'v3') { local.skin = q; try { localStorage.setItem(LKEY, JSON.stringify(local)); } catch (e) {} } }
+const V2 = () => local.skin === 'v2' || local.skin === 'v3', HUD = () => local.skin === 'v3';
 function applySkin() {
   const r = document.documentElement;
   if (V2()) { r.dataset.skin = 'system'; r.dataset.theme = 'dark'; } else { delete r.dataset.skin; delete r.dataset.theme; }
-  document.querySelectorAll('meta[name="theme-color"]').forEach(m => { m.dataset.base ??= m.content; m.content = V2() ? '#040913' : m.dataset.base; });
+  if (HUD()) r.dataset.hud = '1'; else delete r.dataset.hud;
+  document.querySelectorAll('meta[name="theme-color"]').forEach(m => { m.dataset.base ??= m.content; m.content = HUD() ? '#04070D' : V2() ? '#040913' : m.dataset.base; });
 }
 applySkin();
 const saveLocal = () => { try { localStorage.setItem(LKEY, JSON.stringify(local)); } catch (e) {} };
@@ -654,8 +655,8 @@ function vCompte() {
     </section>
     <section class="card">
       <div class="card-head"><span class="label">Apparence</span></div>
-      <div class="seg" role="group" aria-label="Apparence"><button type="button" data-act="skin" data-v="v1" class="${V2() ? '' : 'on'}">Ciel (V1)</button><button type="button" data-act="skin" data-v="v2" class="${V2() ? 'on' : ''}">Système (V2)</button></div>
-      <p class="small muted" style="margin-top:10px">La V2 ajoute les rangs de F à SSS et les points de progression. Tes données sont les mêmes dans les deux.</p>
+      <div class="seg" role="group" aria-label="Apparence"><button type="button" data-act="skin" data-v="v1" class="${V2() ? '' : 'on'}">Ciel</button><button type="button" data-act="skin" data-v="v2" class="${V2() && !HUD() ? 'on' : ''}">Système</button><button type="button" data-act="skin" data-v="v3" class="${HUD() ? 'on' : ''}">HUD</button></div>
+      <p class="small muted" style="margin-top:10px">Système et HUD ajoutent les rangs de F à SSS et les points de progression. Tes données sont les mêmes dans les deux.</p>
     </section>
     <section class="card">
       <div class="card-head"><span class="label">Widget iPhone</span></div>
