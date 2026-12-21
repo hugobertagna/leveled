@@ -99,7 +99,7 @@ async function fetchAll(make) {
 async function load() {
   db = null; loadErr = false; render(false);
   const uid = user.id;
-  const [p, w, s, hc, lg, stt, qs, fr] = await Promise.all([
+  const [p, w, s, hc, lg, stt, qs, fr, pf, ev, hd] = await Promise.all([
     sb.from('profiles').select('*').eq('user_id', uid).maybeSingle(),
     sb.from('weights').select('day,kg').eq('user_id', uid).order('day'),
     sb.from('workouts').select('day,done,duration_s,sets').eq('user_id', uid),
@@ -107,10 +107,13 @@ async function load() {
     fetchAll(() => sb.from('set_logs').select('day,exercise,set_no,kg,reps').eq('user_id', uid).gte('day', iso(day(-120))).order('day').order('exercise').order('set_no')),
     sb.from('exercise_stats').select('exercise,sets,last_day,max_kg,first_kg').eq('user_id', uid),
     sb.from('quests').select('day,tasks').eq('user_id', uid),
-    sb.rpc('friends_list')
+    sb.rpc('friends_list'),
+    fetchAll(() => sb.from('perfs').select('id,kind,day,value,reps,created_at').eq('user_id', uid).order('day').order('created_at')),
+    fetchAll(() => sb.from('stat_events').select('key,day,stat,delta,label').eq('user_id', uid).order('day').order('created_at').order('key')),
+    fetchAll(() => sb.from('health_days').select('day,steps,bpm_avg,bpm_rest,sleep_min').eq('user_id', uid).order('day'))
   ]);
   if (!user || user.id !== uid) return;
-  let profile = p.data, err = p.error || w.error || s.error || lg.error || stt.error || qs.error;
+  let profile = p.data, err = p.error || w.error || s.error || lg.error || stt.error || qs.error || pf.error || ev.error || hd.error;
   if (!err && !profile) {
     const ins = await sb.from('profiles').insert({ user_id: uid, prenom: user.user_metadata?.prenom || null, program: {} }).select().single();
     profile = ins.data; err = ins.error;
@@ -129,6 +132,7 @@ async function load() {
     logs: {},
     quests: Object.fromEntries(qs.data.map(r => [r.day, Array.isArray(r.tasks) ? r.tasks : []])),
     friends: fr.data || [],
+    perfs: pf.data.filter(p => PERF[p.kind]).map(p => ({ ...p, value: +p.value })), events: ev.data, days: hd.data,
     stats: Object.fromEntries(stt.data.map(r => [r.exercise, { sets: r.sets, last_day: r.last_day, max_kg: +r.max_kg || 0, first_kg: +r.first_kg || 0 }]))
   };
   for (const r of lg.data) ((db.logs[r.day] ??= {})[r.exercise] ??= []).push({ kg: +r.kg, reps: +r.reps });
@@ -144,7 +148,10 @@ async function load() {
     if ((needS || needW) && !gh) pop({ title: 'Rappel du jour', html: [needS ? `Séance du jour : <b>${esc(w0.nom)}</b>, ${w0.ex.length} exercice${w0.ex.length > 1 ? 's' : ''}.` : '', needW ? "C'est <b>l'heure de la pesée</b>." : ''].filter(Boolean).join('<br>'),
       actions: [...(needS ? [['Voir ma séance', 'seances', true]] : []), ...(needW ? [['Me peser', 'poids', !needS]] : []), ['Plus tard', '']] });
   }
-  if (db.health && Date.now() - Date.parse(db.health.synced_at) > 10 * 60 * 1000) syncHealth(false);
+  await settleDays();
+  if (!db) return;
+  // Sans historique par jour encore enregistré, on synchronise tout de suite pour le récupérer.
+  if (db.health && (!db.days.length || Date.now() - Date.parse(db.health.synced_at) > 10 * 60 * 1000)) syncHealth(false); else settleSteps();
 }
 async function syncHealth(manual) {
   if (syncing || !db) return;
@@ -154,7 +161,7 @@ async function syncHealth(manual) {
   if (!db) return;
   if (res.error || !res.data) { if (manual) toast('Synchronisation impossible. Réessaie plus tard.'); }
   else if (!res.data.connected) { db.health = null; if (res.data.expired) toast('La liaison Google Health a expiré. Relie-la à nouveau.'); }
-  else db.health = { data: res.data.data, synced_at: new Date().toISOString() };
+  else { db.health = { data: res.data.data, synced_at: new Date().toISOString() }; loadDays(); }
   if (manual || current === 'accueil' || current === 'sante') render(true);
 }
 async function connectHealth() {
@@ -164,7 +171,7 @@ async function connectHealth() {
 async function disconnectHealth() {
   let res; try { res = await sb.functions.invoke('google-health/disconnect', { method: 'POST' }); } catch (e) { res = { error: e }; }
   if (res.error) return toast('Impossible de délier pour le moment. Réessaie.');
-  db.health = null; connectMsg = false; render(true); toast('Google Health est délié.');
+  db.health = null; db.days = []; connectMsg = false; render(true); toast('Google Health est délié.');
 }
 async function saveWeight(d, v) { db.weights[d] = v; render(true); failed((await sb.from('weights').upsert({ user_id: user.id, day: d, kg: v })).error); }
 async function deleteWeight(d) { delete db.weights[d]; render(true); failed((await sb.from('weights').delete().eq('user_id', user.id).eq('day', d)).error); }
@@ -225,7 +232,8 @@ async function logSet(i) {
   if (!isFinite(kgv) || kgv < 0 || kgv > 1000 || !isFinite(reps) || reps < 0 || reps > 1000) return toast('Entre une charge et un nombre de répétitions valides.');
   const logs = (db.logs[k] ??= {})[e.nom] ??= [];
   logs.push({ kg: kgv, reps });
-  const st = db.stats[e.nom] ??= { sets: 0, last_day: k }; st.sets++; if (k > st.last_day) st.last_day = k;
+  const st = db.stats[e.nom] ??= { sets: 0, last_day: k, max_kg: kgv, first_kg: kgv }; st.sets++; if (k > st.last_day) st.last_day = k;
+  if (kgv > st.max_kg) { if (st.max_kg > 0) addEvents([{ key: `l:${k}:${e.nom}`, day: k, stat: 'f', delta: PT.charge, label: `Charge en hausse : ${e.nom}` }]); st.max_kg = kgv; }
   delete progCache[e.nom];
   if (k === iso(T) && !db.workouts[k]?.done) {
     const dur = db.profile.rest_dur * 1000;
@@ -237,8 +245,12 @@ async function logSet(i) {
 }
 async function unlogSet(i) {
   const k = iso(weekDate(selDay)), e = workout(selDay)?.ex[i], logs = e && db.logs[k]?.[e.nom]; if (!logs?.length) return;
-  const no = logs.length; logs.pop();
+  const no = logs.length, gone = logs.pop();
   const st = db.stats[e.nom]; if (st && --st.sets <= 0) delete db.stats[e.nom];
+  else if (st && gone.kg === st.max_kg) {
+    const left = Object.values(db.logs).flatMap(x => x[e.nom] || []).map(x => x.kg), max = Math.max(0, ...left);
+    if (max < st.max_kg) { st.max_kg = max; dropEvents(`l:${k}:${e.nom}`); }
+  }
   delete progCache[e.nom];
   render(true);
   failed((await sb.from('set_logs').delete().eq('user_id', user.id).eq('day', k).eq('exercise', e.nom).eq('set_no', no)).error);
@@ -349,6 +361,7 @@ function questCard() {
 async function toggleQuest(i) {
   const k = iso(T), q = dailyQuest(k), cur = db.quests[k] ??= [], at = cur.findIndex(t => t.i === i);
   if (!q[i]) return;
+  scoreQuest(k, i, q[i].s, at < 0, cur.length + 1 === q.length);
   if (at >= 0) cur.splice(at, 1);
   else { cur.push({ i, xp: q[i].xp, s: q[i].s }); setTimeout(() => { const el = document.querySelector(`[data-act="quest"][data-i="${i}"]`); if (el) { el.classList.add('just'); const g = document.createElement('span'); g.className = 'xp-float'; g.textContent = `+${q[i].xp} XP`; el.appendChild(g); } }, 0); if (cur.length === q.length) pop({ title: 'Quête accomplie', html: `Les ${q.length} objectifs du jour sont faits.${V2() ? `<br><b>+${q.reduce((a, x) => a + x.xp, 0) + QBONUS} XP</b>` : ''}`, actions: [['Continuer', '', true]], auto: 6000 }); }
   render(true);
@@ -357,16 +370,8 @@ async function toggleQuest(i) {
 
 /* ---------- Stats et radar ---------- */
 const TITLES = ['Débutant', 'Apprenti', 'Initié', 'Confirmé', 'Vétéran', 'Élite', 'Maître', 'Champion', 'Légende'];
-function hunterStats() {
-  const q = { f: 0, e: 0, a: 0, v: 0 }; let full = 0;
-  for (const t of Object.values(db.quests)) { for (const x of t) if (x.s in q) q[x.s]++; if (t.length >= QN) full++; }
-  const st = Object.values(db.stats), sets = st.reduce((a, x) => a + x.sets, 0), charge = st.reduce((a, x) => a + Math.max(0, x.max_kg - x.first_kg), 0);
-  const seances = Object.values(db.workouts).filter(w => w.done).length, pes = Object.keys(db.weights).length;
-  return [['Force', 10 + q.f * 2 + Math.floor(sets / 10) + Math.floor(charge / 2)], ['Endurance', 10 + q.e * 2 + seances], ['Agilité', 10 + q.a * 2 + Math.floor(sets / 30)],
-    ['Volonté', 10 + q.v * 2 + full * 2], ['Régularité', 10 + seances + Math.floor(pes / 2) + full]];
-}
 function radar(vals) {
-  const n = vals.length, max = Math.max(20, ...vals.map(v => v[1])) * 1.1, cx = 170, cy = 122, R = 84, f = x => x.toFixed(1);
+  const n = vals.length, max = 1000, cx = 170, cy = 122, R = 84, f = x => x.toFixed(1);
   const pt = (i, r) => { const a = -Math.PI / 2 + i * 2 * Math.PI / n; return [cx + Math.cos(a) * r, cy + Math.sin(a) * r]; };
   const poly = g => vals.map((v, i) => pt(i, g(v)).map(f).join(',')).join(' ');
   return `<svg class="radar" viewBox="0 0 340 240" role="img" aria-label="${vals.map(v => v[0] + ' ' + v[1]).join(', ')}">
@@ -377,17 +382,6 @@ function radar(vals) {
     ${vals.map((v, i) => { const [x, y] = pt(i, R + 16); return `<text x="${f(x)}" y="${f(y)}" text-anchor="${Math.abs(x - cx) < 6 ? 'middle' : x > cx ? 'start' : 'end'}" dominant-baseline="middle">${v[0]}</text>`; }).join('')}
   </svg>`;
 }
-function statusCard() {
-  const r = rankInfo(), v = hunterStats(), max = Math.max(20, ...v.map(x => x[1])) * 1.1;
-  return `<section class="card rank status">
-      <div class="card-head"><span class="label">Statut${db.profile.prenom ? ' : ' + esc(db.profile.prenom) : ''}</span><span class="small muted">${int(r.total)} XP</span></div>
-      <div class="st-top"><span>Rang <b>${r.rank}</b></span><span>Titre <b>${TITLES[r.i]}</b></span></div>
-      ${v.map(([n, x]) => `<div class="stat"><div class="row between"><span>${n}</span><b>${x}</b></div><div class="gauge" aria-hidden="true"><i style="width:${Math.round(x / max * 100)}%"></i></div></div>`).join('')}
-      ${radar(v)}
-      <p class="small muted">Les stats montent avec tes séries, tes séances, tes pesées et les quêtes du jour.</p>
-    </section>`;
-}
-
 /* ---------- Profil public et amis ---------- */
 const avatar = (src, name, cls = '') => `<span class="avatar ${cls}">${src ? `<img src="${esc(src)}" alt="">` : `<span>${esc(String(name || '?').trim().charAt(0).toUpperCase() || '?')}</span>`}</span>`;
 const SHARE = [['rang', 'Rang, XP et stats'], ['seances', 'Séances faites'], ['poids', 'Poids et évolution'], ['sante', 'Pas du jour']];
@@ -504,7 +498,7 @@ function rankDetail() {
 
 /* ---------- Graphiques ---------- */
 function lineChart(vals, labels, o = {}) {
-  const w = 340, h = o.h || 180, pl = o.spark ? 2 : 30, pr = 8, pt = 8, pb = o.spark ? 4 : 22, n = vals.length;
+  const w = 340, h = o.h || 180, pl = o.spark ? 2 : o.pl || 30, pr = 8, pt = 8, pb = o.spark ? 4 : 22, n = vals.length;
   let lo = Math.min(...vals), hi = Math.max(...vals);
   if (o.min != null) { lo = o.min; hi = o.max; } else { lo = Math.floor(lo - 0.2); hi = Math.ceil(hi + 0.2); }
   const step = o.step || Math.max(1, Math.ceil((hi - lo) / 4)); if (o.min == null) hi = lo + step * Math.ceil((hi - lo) / step);
@@ -513,7 +507,7 @@ function lineChart(vals, labels, o = {}) {
   const pts = vals.map((v, i) => `${x(i).toFixed(1)},${y(v).toFixed(1)}`);
   const color = o.color || 'var(--sky-deep)', fill = o.fill || 'var(--sky)', id = 'g' + (o.id || 'x');
   let s = `<svg viewBox="0 0 ${w} ${h}" role="img" aria-label="${esc(o.alt || 'Courbe')}"><defs><linearGradient id="${id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${fill}" stop-opacity=".35"/><stop offset="1" stop-color="${fill}" stop-opacity="0"/></linearGradient></defs>`;
-  if (!o.spark) for (let t = lo; t <= hi + 1e-9; t += step) s += `<line x1="${pl}" x2="${w - pr}" y1="${y(t)}" y2="${y(t)}" stroke="var(--line)"/><text x="${pl - 6}" y="${y(t) + 4}" text-anchor="end">${t}</text>`;
+  if (!o.spark) for (let t = lo; t <= hi + 1e-9; t += step) s += `<line x1="${pl}" x2="${w - pr}" y1="${y(t)}" y2="${y(t)}" stroke="var(--line)"/><text x="${pl - 6}" y="${y(t) + 4}" text-anchor="end">${o.fmt ? o.fmt(t) : t}</text>`;
   if (n > 1) s += `<path d="M${pts.join('L')}L${x(n - 1)},${h - pb}L${x(0)},${h - pb}Z" fill="url(#${id})"/><path d="M${pts.join('L')}" fill="none" stroke="${color}" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>`;
   s += `<circle cx="${x(n - 1)}" cy="${y(vals[n - 1])}" r="5" fill="var(--ember)" stroke="var(--surface)" stroke-width="2.5"/>`;
   if (!o.spark && labels && n > 1) [[0, 'start'], [Math.floor((n - 1) / 2), 'middle'], [n - 1, 'end']].forEach(([i, a], j) => { if (j === 1 && (n < 3 || x(i) < pl + 70 || x(i) > w - pr - 70)) return; s += `<text x="${x(i)}" y="${h - 5}" text-anchor="${a}">${labels[i]}</text>`; });
@@ -525,8 +519,8 @@ function stepsChart(st) {
   let s = `<svg viewBox="0 0 ${w} ${h}" role="img" aria-label="Pas des 7 derniers jours">`;
   [0, max / 2, max].forEach(t => s += `<line x1="${pl}" x2="${w - pr}" y1="${y(t)}" y2="${y(t)}" stroke="var(--line)"/><text x="${pl - 6}" y="${y(t) + 4}" text-anchor="end">${int(t)}</text>`);
   st.forEach((p, i) => { const cx = pl + (i + 0.5) * (w - pl - pr) / n, last = i === n - 1;
-    s += `<rect x="${cx - bw / 2}" y="${y(p.v)}" width="${bw}" height="${Math.max(0, h - pb - y(p.v))}" rx="7" fill="${last ? 'var(--sky-deep)' : p.v >= 10000 ? 'var(--sky)' : 'var(--bar-dim)'}"/><text x="${cx}" y="${h - 5}" text-anchor="middle" ${last ? 'font-weight="700" style="fill:var(--ink)"' : ''}>${WD[wd(p.d)]}</text>`; });
-  s += `<line x1="${pl}" x2="${w - pr}" y1="${y(10000)}" y2="${y(10000)}" stroke="var(--ember)" stroke-dasharray="4 4" stroke-width="1.5"/>`;
+    s += `<rect x="${cx - bw / 2}" y="${y(p.v)}" width="${bw}" height="${Math.max(0, h - pb - y(p.v))}" rx="7" fill="${last ? 'var(--sky-deep)' : p.v >= db.profile.step_goal ? 'var(--sky)' : 'var(--bar-dim)'}"/><text x="${cx}" y="${h - 5}" text-anchor="middle" ${last ? 'font-weight="700" style="fill:var(--ink)"' : ''}>${WD[wd(p.d)]}</text>`; });
+  s += `<line x1="${pl}" x2="${w - pr}" y1="${y(db.profile.step_goal)}" y2="${y(db.profile.step_goal)}" stroke="var(--ember)" stroke-dasharray="4 4" stroke-width="1.5"/>`;
   return s + '</svg>';
 }
 function sleepChart(sl) {
@@ -595,7 +589,7 @@ function vAccueil() {
     ${ranking()}
     ${H ? `<div class="row between" style="padding:0 2px"><span class="label">Santé</span><span class="small muted">Google Health</span></div>
     <div class="tiles">
-      <button class="tile" data-go="sante"><span class="ico">${ICON.steps}</span><b>${stp != null ? int(stp) : '–'}</b><span>pas sur 10 000</span></button>
+      <button class="tile" data-go="sante"><span class="ico">${ICON.steps}</span><b>${stp != null ? int(stp) : '–'}</b><span>pas sur ${int(db.profile.step_goal)}</span></button>
       <button class="tile" data-go="sante"><span class="ico heart">${ICON.heartS}</span><b>${H.hr?.now ?? '–'}</b><span>bpm, dernière mesure</span></button>
       <button class="tile" data-go="sante"><span class="ico">${ICON.moon}</span><b>${H.sleep ? hm(H.sleep.asleep) : '–'}</b><span>de sommeil</span></button>
     </div>` : ''}
@@ -727,8 +721,8 @@ function vSante() {
   return head + `<div class="stack">
     ${sourceCard(S, H)}
     ${!on('pas') ? '' : `<section class="card">
-      <div class="card-head"><span class="label">Pas</span><span class="small muted">objectif 10 000</span></div>
-      ${H.steps ? `<div class="row" style="gap:14px;margin-bottom:10px">${ring(stp / 10000, 64, 8)}<div><div class="big" style="font-size:36px">${int(stp)}</div><span class="small muted">aujourd'hui, ${int(avg)} en moyenne sur 7 jours</span></div></div>
+      <div class="card-head"><span class="label">Pas</span><span class="small muted">objectif ${int(db.profile.step_goal)}</span></div>
+      ${H.steps ? `<div class="row" style="gap:14px;margin-bottom:10px">${ring(stp / db.profile.step_goal, 64, 8)}<div><div class="big" style="font-size:36px">${int(stp)}</div><span class="small muted">aujourd'hui, ${int(avg)} en moyenne sur 7 jours</span></div></div>
       ${stepsChart(H.steps)}` : none}
     </section>`}
     ${!on('coeur') ? '' : `<section class="card">
@@ -751,8 +745,8 @@ function loadProg(name) {
     .then(r => { progCache[name] = r.error ? 'error' : r.data; if (current === 'progres') render(true); });
 }
 function vProgres() {
-  const names = Object.keys(db.stats).sort((a, b) => a.localeCompare(b, 'fr')), rangs = V2() ? rankDetail() : '';
-  if (!names.length) return header('Progrès', 'Ta progression, exercice par exercice') + `<div class="stack">${rangs}<section class="card">${h2('Rien à afficher pour l\'instant')}<p class="muted small" style="margin:4px 0 14px">Valide tes séries dans Séances : chaque charge et chaque répétition est enregistrée, et ta progression apparaît ici.</p><button class="btn primary" data-go="seances">Aller à ma séance</button></section></div>`;
+  const names = Object.keys(db.stats).sort((a, b) => a.localeCompare(b, 'fr')), rangs = `<div class="exp"><button class="btn primary" data-go="perfs">Noter une perf</button><button class="btn ghost" data-go="donnees">Mes données</button></div>` + (V2() ? rankDetail() : statusCard());
+  if (!names.length) return header('Progrès', 'Tes stats et ta progression') + `<div class="stack">${rangs}<section class="card">${h2('Rien à afficher pour l\'instant')}<p class="muted small" style="margin:4px 0 14px">Valide tes séries dans Séances : chaque charge et chaque répétition est enregistrée, et ta progression apparaît ici.</p><button class="btn primary" data-go="seances">Aller à ma séance</button></section></div>`;
   if (!progEx || !db.stats[progEx]) progEx = [...names].sort((a, b) => db.stats[a].last_day < db.stats[b].last_day ? 1 : -1)[0];
   const rows = progCache[progEx]; if (!rows) loadProg(progEx);
   let body;
@@ -769,7 +763,7 @@ function vProgres() {
       <div class="label" style="margin:14px 0 4px">Dernières séances</div>
       ${ses.slice(-5).reverse().map(x => `<div class="row between" style="padding:8px 0;border-top:1px solid var(--line);flex-wrap:nowrap;align-items:baseline"><span class="small muted" style="white-space:nowrap">${dShort(fromIso(x.d))}</span><span class="small" style="text-align:right">${x.sets.map(setTxt).join(' · ')}</span></div>`).join('')}`;
   }
-  return header('Progrès', 'Ta progression, exercice par exercice') + `<div class="stack">${rangs}
+  return header('Progrès', 'Tes stats et ta progression') + `<div class="stack">${rangs}
     <section class="card">
       <label class="field">Exercice<select id="prog-ex">${names.map(n => `<option value="${esc(n)}"${n === progEx ? ' selected' : ''}>${esc(n)}</option>`).join('')}</select></label>
     </section>
@@ -846,6 +840,7 @@ function vCompte() {
         <label class="field">Prénom<input id="profil-prenom" maxlength="40" autocomplete="given-name" value="${esc(p.prenom)}" placeholder="Ton prénom"></label>
         <label class="field">Identifiant (pour tes amis)<input id="profil-id" maxlength="20" autocomplete="off" autocapitalize="none" spellcheck="false" value="${esc(p.username)}" placeholder="Ex. alex1234" required></label>
         <label class="field">Objectif de poids (kg)<input id="profil-objectif" type="number" inputmode="decimal" step="0.1" min="20" max="400" value="${p.goal_kg ?? ''}" placeholder="Ex. 82"></label>
+        <label class="field">Objectif de pas par jour (moyenne sur la semaine)<input id="profil-pas" type="number" inputmode="numeric" step="500" min="1000" max="50000" value="${p.step_goal}" required></label>
         <button class="btn primary" type="submit">Enregistrer</button>
       </form>
     </section>
@@ -903,7 +898,8 @@ function authError(e) {
 
 /* ---------- Navigation et actions ---------- */
 const TABS = [['accueil', 'Accueil', ICON.home, vAccueil], ['seances', 'Séances', ICON.bar, vSeances], ['progres', 'Progrès', ICON.trend, vProgres], ['poids', 'Poids', ICON.scale, vPoids], ['sante', 'Santé', ICON.heart, vSante]];
-const ROUTES = [...TABS.map(x => x[0]), 'compte', 'amis'];
+const ROUTES = [...TABS.map(x => x[0]), 'compte', 'amis', 'perfs', 'donnees'];
+const SUB = { compte: vCompte, amis: vAmis, perfs: vPerfs, donnees: vDonnees };
 const view = document.getElementById('view'), tabs = document.getElementById('tabs');
 let current = 'accueil';
 function render(keepScroll) {
@@ -913,7 +909,7 @@ function render(keepScroll) {
   else if (!user) view.innerHTML = vAuth();
   else if (loadErr) view.innerHTML = header('Leveled', 'Connexion au serveur impossible', true) + `<div class="stack"><section class="card"><p style="margin-bottom:14px">Tes données n'ont pas pu être chargées. Vérifie ta connexion internet.</p><button class="btn primary" data-act="reload">Réessayer</button></section><button class="btn ghost" data-act="signout">Me déconnecter</button></div>`;
   else {
-    const t = current === 'compte' ? ['compte', '', '', vCompte] : current === 'amis' ? ['amis', '', '', vAmis] : (TABS.find(x => x[0] === current) || TABS[0]);
+    const sub = SUB[current], t = sub ? [current === 'perfs' || current === 'donnees' ? 'progres' : current, '', '', sub] : (TABS.find(x => x[0] === current) || TABS[0]);
     view.innerHTML = t[3]();
     tabs.innerHTML = TABS.map(x => `<button data-go="${x[0]}" class="${x[0] === t[0] ? 'on' : ''}" ${x[0] === t[0] ? 'aria-current="page"' : ''}>${x[2]}<span>${x[1]}</span></button>`).join('');
   }
@@ -929,7 +925,7 @@ function animatePage(dir) {
 }
 tabs.addEventListener('animationend', () => tabs.classList.remove('pop'));
 view.addEventListener('animationend', e => { if (e.target === view) view.classList.remove('pg-l', 'pg-r', 'pg-up'); });
-function go(name) { if (name === 'amis' && db) loadFriends(); const dir = Math.sign(ORDER(name) - ORDER(current)); current = name; try { if (location.hash.slice(1) !== name) history.replaceState(null, '', '#' + name); } catch (e) {} render(false); animatePage(dir); }
+function go(name) { if (name === 'donnees') allLogs = null; if (name === 'amis' && db) loadFriends(); const dir = Math.sign(ORDER(name) - ORDER(current)); current = name; try { if (location.hash.slice(1) !== name) history.replaceState(null, '', '#' + name); } catch (e) {} render(false); animatePage(dir); }
 addEventListener('hashchange', () => { const h = location.hash.slice(1); if (ROUTES.includes(h) && h !== current) { const dir = Math.sign(ORDER(h) - ORDER(current)); current = h; render(false); animatePage(dir); } });
 // Sur iPhone, l'état « appuyé » (:active) ne s'affiche que si la page écoute le toucher.
 document.addEventListener('touchstart', () => {}, { passive: true });
@@ -950,8 +946,9 @@ document.addEventListener('click', e => {
   if (act === 'widget-copy') { const ta = document.getElementById('widget-code'); navigator.clipboard.writeText(ta.value).then(() => toast('Code copié.'), () => { ta.focus(); ta.select(); toast('Sélectionne le code puis copie-le.'); }); return; }
   if (act === 'connect') return connectHealth();
   if (act === 'gh-sync') return syncHealth(true);
-  if (act === 'gh-off') { if (confirm('Délier Google Health ? Les données de santé affichées seront retirées de Leveled.')) disconnectHealth(); return; }
+  if (act === 'gh-off') { if (confirm('Délier Google Health ? Tes données de santé, historique compris, seront effacées de Leveled.')) disconnectHealth(); return; }
   if (!db) return;
+  if (progresAct(act, a)) return;
   const k = iso(weekDate(selDay));
   if (act === 'sel') selDay = +a.dataset.i;
   if (act === 'unset') return unlogSet(+a.dataset.ex);
@@ -967,7 +964,7 @@ document.addEventListener('click', e => {
     const rec = getW(k); rec.done = !rec.done;
     if (rec.done) { if (k === iso(T) && chronoSec() > 0) { rec.duration_s = chronoSec(); local.chrono = { run: false, at: 0, acc: 0 }; saveLocal(); } rest = null; cancelBeep(); }
     else rec.duration_s = null;
-    saveWorkout(k);
+    saveWorkout(k); scoreWorkout(k, rec.done);
   }
   if (act === 'rm-ex') {
     const prog = JSON.parse(JSON.stringify(db.profile.program || {})), p = prog[selDay];
@@ -1000,6 +997,7 @@ document.addEventListener('submit', async e => {
   }
   if (!db) return;
   if (e.target.dataset.form === 'set') return logSet(+e.target.dataset.ex);
+  if (id === 'form-perf') return submitPerf();
   if (id === 'form-poids') {
     const v = parseFloat(String($('poids-kg').value).replace(',', '.')), d = $('poids-date').value;
     if (!isFinite(v) || v < 20 || v > 400 || !d || d > iso(T)) return toast('Entre un poids entre 20 et 400 kg, à une date passée ou du jour.');
@@ -1009,15 +1007,18 @@ document.addEventListener('submit', async e => {
     const nom = $('ex-nom').value.trim(); if (!nom) return;
     const prog = JSON.parse(JSON.stringify(db.profile.program || {}));
     const p = prog[selDay] = prog[selDay] || { nom: 'Séance libre', duree: 45, ex: [] };
+    if (!p.ex.length) p.since = iso(T);
     p.ex.push({ nom: nom.slice(0, 60), s: Math.max(1, Math.min(10, Math.round(+$('ex-series').value) || 3)), r: Math.max(1, Math.min(200, Math.round(+$('ex-reps').value) || 10)), kg: Math.max(0, Math.min(1000, +$('ex-kg').value || 0)) });
     saveProfile({ program: prog }); render(true);
   }
   if (id === 'form-profil') {
     const g = $('profil-objectif').value === '' ? null : Math.round(parseFloat($('profil-objectif').value) * 10) / 10;
     if (g != null && (!isFinite(g) || g < 20 || g > 400)) return toast('Objectif : entre 20 et 400 kg.');
+    const sg = Math.round(+$('profil-pas').value);
+    if (!(sg >= 1000 && sg <= 50000)) return toast('Objectif de pas : entre 1 000 et 50 000.');
     const un = $('profil-id').value.trim().toLowerCase().replace(/^@/, '');
     if (!/^[a-z0-9_.]{3,20}$/.test(un)) return toast('Identifiant : 3 à 20 caractères, en minuscules, chiffres, point ou tiret bas.');
-    const patch = { prenom: $('profil-prenom').value.trim() || null, goal_kg: g, username: un };
+    const patch = { prenom: $('profil-prenom').value.trim() || null, goal_kg: g, username: un, step_goal: sg };
     const { error } = await sb.from('profiles').update(patch).eq('user_id', user.id);
     if (error) return toast(error.code === '23505' ? 'Cet identifiant est déjà pris. Choisis-en un autre.' : 'Enregistrement impossible. Vérifie ta connexion et réessaie.');
     Object.assign(db.profile, patch); toast('Profil enregistré.'); render(true);
@@ -1039,6 +1040,7 @@ document.addEventListener('submit', async e => {
 });
 
 document.addEventListener('change', e => {
+  if (e.target.id === 'metric-sel') { metric = e.target.value; dAll = false; render(true); }
   if (e.target.id === 'prog-ex') { progEx = e.target.value; render(true); }
   if (e.target.id === 'avatar-file' && e.target.files[0] && db) setAvatar(e.target.files[0]);
 });
@@ -1060,9 +1062,11 @@ sb.auth.onAuthStateChange((ev, session) => setTimeout(() => {
   booting = false; user = u;
   if (same && !first) return;
   if (user) { const h = location.hash.slice(1); current = ROUTES.includes(h) ? h : 'accueil'; load(); }
-  else { db = null; current = 'accueil'; rest = null; widgetCode = null; render(false); }
+  else { db = null; allLogs = null; current = 'accueil'; rest = null; widgetCode = null; render(false); }
 }, 0));
 setInterval(tick, 250);
+// App rouverte un autre jour : on recharge pour repartir sur la bonne date.
+document.addEventListener('visibilitychange', () => { if (!document.hidden && iso(new Date()) !== iso(T)) location.reload(); });
 
 // Écran de chargement au lancement : la barre va de 0 à 100 et attend les données avant de finir.
 {

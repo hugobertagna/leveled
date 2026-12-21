@@ -787,3 +787,27 @@ nav.pop button.on svg{animation:nav-pop .38s cubic-bezier(.2,.8,.2,1)}
   .xp-float{display:none}
   :is(.btn,.mini,.qrow,.planrow,.tile,.src,.libitem,.acct,.day,.seg button,nav button,.link):active{transform:none}
 }
+
+/* ---------- Stats sur 1000, perfs, données ---------- */
+button.stat{display:block;width:100%;text-align:left;border:0;font:inherit;font-size:13px;color:var(--ink-soft);text-transform:uppercase;letter-spacing:.08em}
+button.stat .row{flex-wrap:nowrap}button.stat .gauge{display:block}
+button.stat b{display:inline;font-size:18px;color:var(--ink)}button.stat span{font-size:inherit}
+[data-skin][data-hud] button.stat{background:none;border-radius:0;padding:4px 0}
+.sd{font-style:normal;font-size:13px;font-weight:700;margin-right:10px}
+.plus{color:var(--gold,var(--sky-deep))}.moins{color:var(--ember)}
+.ev{display:flex;align-items:center;gap:10px;padding:10px 0;border-top:1px solid var(--line)}.card-head+.ev{border-top:0}
+.ev-d{flex:none;width:52px;font-size:13px;color:var(--ink-soft)}.ev-t{flex:1;min-width:0;display:flex;flex-direction:column}
+.ev b{font-variant-numeric:tabular-nums;white-space:nowrap}
+.rules{margin-top:12px;font-size:14px}.rules summary{color:var(--sky-deep);font-weight:600;padding:8px 0}.rules ul{margin:4px 0 0;padding-left:18px;color:var(--ink-soft)}.rules li{margin-bottom:6px}
+.exp{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+[data-skin][data-hud] .exp .btn{padding-left:8px;padding-right:8px;letter-spacing:.06em;font-size:15px}
+.btn:disabled{opacity:.45}
+.seg.wide{display:flex}.seg.wide button{flex:1;padding-left:4px;padding-right:4px}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin:14px 0}
+.chip{border:1px solid var(--line);background:none;border-radius:8px;padding:9px 12px;font:inherit;font-size:14px;font-weight:600;color:var(--ink-soft)}
+.chip.on{border-color:var(--sky);color:var(--ink);background:var(--sky-soft)}
+.runner{text-align:center;padding:10px 0 4px}.runner .time{font-size:58px;margin-bottom:16px}.runner .time small{font-size:.5em}
+.runner .ctl{display:flex;gap:10px}.runner .rm{margin-top:8px}
+.pn>span{display:block}.pv{flex:none;font-variant-numeric:tabular-nums}
+.kpis{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:16px}.kpis div{display:flex;flex-direction:column}.kpis span{font-size:13px;color:var(--ink-soft)}.kpis b{font-size:19px;font-variant-numeric:tabular-nums}
+.evo{display:flex;flex-direction:column;gap:2px;margin-top:14px;padding-top:12px;border-top:1px solid var(--line)}

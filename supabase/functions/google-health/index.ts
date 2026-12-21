@@ -136,6 +136,64 @@ async function collect(access: string, todayStr: string) {
   };
 }
 
+// Historique par jour : tout ce que Google garde sur 90 jours la première fois, puis seulement les derniers jours.
+async function saveDays(uid: string, access: string, todayStr: string) {
+  const today = new Date(`${todayStr}T00:00:00Z`);
+  const { data: last } = await admin.from("health_days").select("day").eq("user_id", uid).order("day", { ascending: false }).limit(1).maybeSingle();
+  const back = last ? Math.max(3, Math.min(89, Math.round((today.getTime() - Date.parse(`${last.day}T00:00:00Z`)) / 86400000) + 3)) : 89;
+  const from = addDays(today, -back), end = addDays(today, 1), fromStr = iso(from);
+  type Row = { steps?: number; bpm_avg?: number; bpm_rest?: number; sleep_min?: number };
+  const days: Record<string, Row> = {};
+  const put = (d: string, v: Row) => { if (d >= fromStr && d <= todayStr) days[d] = { ...days[d], ...v }; };
+  const g = async (path: string, init?: RequestInit) => {
+    const r = await fetch(`${API}/${path}`, { ...init, headers: { Authorization: `Bearer ${access}`, Accept: "application/json", "Content-Type": "application/json" } });
+    if (!r.ok) throw new Error(`${r.status} ${(await r.text()).slice(0, 160)}`);
+    return r.json();
+  };
+  // Lit toutes les pages d'une liste.
+  const list = async (path: string, params: Record<string, string>) => {
+    const out: any[] = []; let pageToken = "";
+    for (let i = 0; i < 12; i++) {
+      const r = await g(`${path}?${new URLSearchParams({ ...params, ...(pageToken ? { pageToken } : {}) })}`);
+      out.push(...(r.dataPoints ?? [])); pageToken = r.nextPageToken ?? ""; if (!pageToken) break;
+    }
+    return out;
+  };
+  const roll = async (type: string, a: Date, b: Date) => (await g(`${type}/dataPoints:dailyRollUp`, { method: "POST", body: JSON.stringify({ range: { start: civil(a), end: civil(b) }, windowSizeDays: 1 }) })).rollupDataPoints ?? [];
+  const part = async (name: string, fn: () => Promise<void>) => { try { await fn(); } catch (e) { console.error(`historique ${name}`, (e as Error).message); } };
+
+  await Promise.all([
+    part("pas", async () => { for (const p of await roll("steps", from, end)) if (p.steps?.countSum != null) put(civilIso(p.civilStartTime), { steps: Math.round(Number(p.steps.countSum)) }); }),
+    part("bpm", async () => {
+      // Google limite la fréquence cardiaque à 14 jours par demande.
+      for (let a = from; a < end; a = addDays(a, 14)) {
+        const b = addDays(a, 14) < end ? addDays(a, 14) : end;
+        for (const p of await roll("heart-rate", a, b)) if (p.heartRate?.beatsPerMinuteAvg != null) put(civilIso(p.civilStartTime), { bpm_avg: Math.round(Number(p.heartRate.beatsPerMinuteAvg) * 10) / 10 });
+      }
+    }),
+    part("repos", async () => {
+      for (const p of await list("daily-resting-heart-rate/dataPoints", { filter: `daily_resting_heart_rate.date >= "${fromStr}"`, pageSize: "100" })) {
+        const r = p.dailyRestingHeartRate; if (r?.beatsPerMinute != null) put(civilIso({ date: r.date }), { bpm_rest: Number(r.beatsPerMinute) });
+      }
+    }),
+    part("sommeil", async () => {
+      for (const p of await list("sleep/dataPoints:reconcile", { filter: `sleep.interval.civil_end_time >= "${fromStr}" AND sleep.interval.civil_end_time < "${iso(end)}"`, pageSize: "25" })) {
+        const x = p.sleep, m = x?.summary?.minutesAsleep; if (m == null || x.metadata?.nap) continue;
+        // La nuit compte pour le jour du réveil, à l'heure locale de la mesure.
+        const d = civilIso(x.interval?.civilEndTime ?? {}) || iso(new Date(Date.parse(x.interval.endTime) + (parseFloat(x.interval?.endUtcOffset ?? "0") || 0) * 1000));
+        if (Number(m) > (days[d]?.sleep_min ?? 0)) put(d, { sleep_min: Math.round(Number(m)) });
+      }
+    }),
+  ]);
+  if (!Object.keys(days).length) return;
+  // Une mesure absente cette fois-ci n'efface pas celle déjà enregistrée.
+  const { data: old } = await admin.from("health_days").select("day,steps,bpm_avg,bpm_rest,sleep_min").eq("user_id", uid).gte("day", fromStr);
+  const prev = Object.fromEntries((old ?? []).map((r: any) => [r.day, r]));
+  const rows = Object.entries(days).map(([day, v]) => ({ user_id: uid, day, steps: v.steps ?? prev[day]?.steps ?? null, bpm_avg: v.bpm_avg ?? prev[day]?.bpm_avg ?? null, bpm_rest: v.bpm_rest ?? prev[day]?.bpm_rest ?? null, sleep_min: v.sleep_min ?? prev[day]?.sleep_min ?? null }));
+  const { error } = await admin.from("health_days").upsert(rows);
+  if (error) console.error("historique", error.message);
+}
+
 // Lit les données Google Health d'un compte et met le cache à jour.
 async function syncUser(uid: string, today: string) {
   const { data: link } = await admin.from("health_links").select("refresh_token").eq("user_id", uid).maybeSingle();
@@ -149,7 +207,7 @@ async function syncUser(uid: string, today: string) {
     }
     return { error: "google_token" as const };
   }
-  const data = await collect(t.body.access_token, today);
+  const [data] = await Promise.all([collect(t.body.access_token, today), saveDays(uid, t.body.access_token, today).catch((e) => console.error("historique", e.message))]);
   await admin.from("health_cache").upsert({ user_id: uid, data, synced_at: new Date().toISOString() });
   return { connected: true as const, data };
 }
@@ -171,7 +229,7 @@ Deno.serve(async (req) => {
       if (!t.ok || !t.body.refresh_token) { console.error("échange du code", t.body?.error); return back("erreur"); }
       const { error } = await admin.from("health_links").upsert({ user_id: uid, refresh_token: t.body.refresh_token, scopes: t.body.scope ?? null, linked_at: new Date().toISOString() });
       if (error) { console.error(error.message); return back("erreur"); }
-      const data = await collect(t.body.access_token, iso(new Date()));
+      const [data] = await Promise.all([collect(t.body.access_token, iso(new Date())), saveDays(uid, t.body.access_token, iso(new Date())).catch((e) => console.error("historique", e.message))]);
       await admin.from("health_cache").upsert({ user_id: uid, data, synced_at: new Date().toISOString() });
       return back("ok");
     }
@@ -221,6 +279,7 @@ Deno.serve(async (req) => {
       if (link) await fetch("https://oauth2.googleapis.com/revoke", { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ token: link.refresh_token }) }).catch(() => {});
       await admin.from("health_links").delete().eq("user_id", uid);
       await admin.from("health_cache").delete().eq("user_id", uid);
+      await admin.from("health_days").delete().eq("user_id", uid);
       return json({ connected: false });
     }
 
